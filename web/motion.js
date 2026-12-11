@@ -1,3 +1,4 @@
+import {feature} from './features.js';
 // Motion helpers: page transitions, rolling numbers, confetti, haptics and a swipe recognizer.
 export const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -61,7 +62,28 @@ export function setFlow(el,text){
 }
 
 // ---------- haptics ----------
-export function haptic(pattern=8){try{navigator.vibrate?.(pattern);}catch{}}
+// Android has navigator.vibrate. iPhone Safari doesn't, but since iOS 18 tapping an
+// <input type=checkbox switch> gives a system haptic, so a hidden one is clicked instead.
+// It's a side effect, not an API: newer iOS versions may ignore it, which is harmless.
+let tapper;
+function iosTap(){
+  if(!tapper){
+    tapper=document.createElement('label');tapper.setAttribute('aria-hidden','true');
+    tapper.style.cssText='position:fixed;left:-100px;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    const input=document.createElement('input');input.type='checkbox';input.setAttribute('switch','');input.tabIndex=-1;
+    tapper.append(input);document.body.append(tapper);
+  }
+  tapper.click();
+}
+export function haptic(pattern=8){
+  if(!feature('haptics'))return;
+  try{
+    if(navigator.vibrate){navigator.vibrate(pattern);return;}
+    iosTap();
+    // A pattern like [15,60,30] becomes a quick double tap.
+    if(Array.isArray(pattern)&&pattern.length>2)setTimeout(iosTap,Math.min(160,pattern[0]+pattern[1]));
+  }catch{}
+}
 
 // ---------- confetti ----------
 export function confetti(hues=[260,330,40]){

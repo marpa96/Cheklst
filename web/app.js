@@ -8,6 +8,10 @@ import {detectWidgets,clock,stepFor,stepValue} from './widgets.js';
 import {startAmbient,phase,hueFor,palette,ambientEnabled,setAmbientEnabled} from './ambient.js';
 import {pageTransition,viewTransition,flowHTML,animateFlows,setFlow,haptic,confetti,swipeable,reduced} from './motion.js';
 import {toast} from './toast.js';
+import {loadPhotos,photosFor,addPhoto,fullPhoto,removePhoto,restorePhoto,copyPhotos,exportPhotos,importPhotos,PHOTO_LIMIT} from './photos.js';
+import {feature,setFeature} from './features.js';
+import {startVoice} from './voice.js';
+import {keepAwake,awakeEnabled,setAwakeEnabled,awakeSupported} from './awake.js';
 import {currentTip,dismissTip,nextTip,learned,tipsEnabled,setTipsEnabled} from './tips.js';
 import {finishTitle,subline,took,milestone,pop,spark,chime,fanfare,soundEnabled,setSoundEnabled} from './fun.js';
 import {openSheet,closeSheet} from './sheet.js';
@@ -16,7 +20,7 @@ import {runJS,runJSBlocks} from './jscalc.js';
 import {JS_TEMPLATE} from './jsrunner.js';
 import {dueInfo,dueList,lastDone,nextDue,relativeDay,describeSchedule,addInterval,dayKey,setSchedule,recordCompletion,UNITS} from './schedule.js';
 
-export const BUILD='8';
+export const BUILD='9';
 const KEY='cheklst.state.v1',MODE_KEY='cheklst.runMode.v1';
 const $=s=>document.querySelector(s), main=$('#main');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -24,6 +28,7 @@ const button=(action,text,cls='',extra='')=>`<button type="button" data-action="
 const gripButton=what=>`<button type="button" class="grip" data-sort-handle aria-label="Move ${what}: drag, or press the up and down arrow keys" title="Drag to move">${GRIP}</button>`;
 const isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
 
+let backupPhotos=null;
 let state, page='home', categoryId=null, editingCategory=null, backupCandidate=null, locked=false;
 let session={};                     // library checklist text for this app session (not persisted unless saved offline)
 let library={busy:false,message:''};
@@ -88,7 +93,7 @@ function render(){
   if(hue===null)root.style.removeProperty('--ctx');else root.style.setProperty('--ctx',hue);
   $('#resume').hidden=!active()||page==='run';
   document.querySelectorAll('.bottom [data-action]').forEach(b=>b.setAttribute('aria-current',b.dataset.action===page||(b.dataset.action==='home'&&['category','all'].includes(page))?'page':'false'));
-  renderHeader();updateReturn();bindGestures();animateFlows(document);updateBadge();
+  renderHeader();updateReturn();bindGestures();animateFlows(document);updateBadge();keepAwake(page==='run');
   if(page==='run')refreshJS();
   if(page==='edit')previewAllJS();
 }
@@ -119,6 +124,7 @@ function libraryLine(){
   return l.syncedAt?`Synced ${new Date(l.syncedAt).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})}`:'Not synced with GitHub yet.';
 }
 const shortcut=isMac?'⌘K':'Ctrl K';
+const MIC_ICON='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
 const SEARCH_ICON='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
 // ---------- tips ----------
@@ -270,10 +276,41 @@ function previewAllJS(){state.draft?.rows?.forEach((row,i)=>{if(row.type==='js')
 function noteFor(b){return getNote(active(),noteKey(b));}
 const openNotes=new Set();   // notes expanded to show every line (this session only)
 function noteHTML(b,note,r){
-  if(!note)return r?.states[b.line]==='done'?'':`<div class="note-line"><button type="button" class="add-note" data-action="note" data-line="${b.line}">＋ Add a note</button></div>`;
-  const key=noteKey(b),lines=note.text.split('\n'),more=lines.length-1,open=openNotes.has(key);
+  const key=noteKey(b),pics=photosFor(state.active,key),done=r?.states[b.line]==='done';
+  const strip=pics.length?`<div class="photo-strip">${pics.map((p,i)=>`<button type="button" class="photo-thumb" data-action="photo-view" data-photo="${escape(p.id)}" data-line="${b.line}" aria-label="Photo ${i+1} of ${pics.length}"><img src="${escape(p.thumb)}" alt="" draggable="false"></button>`).join('')}</div>`:'';
+  const canAdd=feature('photos')&&pics.length<PHOTO_LIMIT;
+  if(!note)return strip+(done?'':`<div class="note-line"><button type="button" class="add-note" data-action="note" data-line="${b.line}">＋ Add a note</button>${canAdd?`<button type="button" class="add-note" data-action="photo-add" data-line="${b.line}">＋ Photo</button>`:''}</div>`);
+  const lines=note.text.split('\n'),more=lines.length-1,open=openNotes.has(key);
   const toggle=more?`<button type="button" class="note-more" data-action="note-expand" data-line="${b.line}" aria-expanded="${open}">${open?'Show less':`${more} more line${more===1?'':'s'}`}</button>`:'';
-  return `<div class="item-note" title="Your note · ${escape(relativeDay(new Date(note.updated)))}"><span class="note-body">${renderInline(open?note.text:lines[0])}</span><span class="note-links">${toggle}<button type="button" class="note-more" data-action="note" data-line="${b.line}">Edit note</button></span></div>`;
+  return strip+`<div class="item-note" title="Your note · ${escape(relativeDay(new Date(note.updated)))}"><span class="note-body">${renderInline(open?note.text:lines[0])}</span><span class="note-links">${toggle}<button type="button" class="note-more" data-action="note" data-line="${b.line}">Edit note</button>${canAdd&&!done?`<button type="button" class="note-more" data-action="photo-add" data-line="${b.line}">＋ Photo</button>`:''}</span></div>`;
+}
+// ---------- item photos ----------
+function pickPhoto(line){
+  const b=tasks(run()).find(t=>t.line===line);if(!b)return;
+  const cid=state.active,key=noteKey(b);
+  const input=document.createElement('input');input.type='file';input.accept='image/*';
+  input.onchange=async()=>{
+    const file=input.files?.[0];if(!file)return;
+    try{await addPhoto(cid,key,file);learned('photos');haptic(10);if(page==='run'&&state.active===cid){render();restorePosition();}toast('Photo added.',{type:'success',icon:'📷'});}
+    catch(e){notice(e.message||'That photo couldn’t be saved.');}
+  };
+  input.click();
+}
+async function viewPhoto(id,line){
+  const b=tasks(run()).find(t=>t.line===line),pics=b?photosFor(state.active,noteKey(b)):[],i=pics.findIndex(p=>p.id===id);
+  if(i<0)return;
+  const nav=pics.length>1?`<div class="photo-nav">${button('photo-view','‹','icon-button',`data-keep data-photo="${escape(pics[(i-1+pics.length)%pics.length].id)}" data-line="${line}" aria-label="Previous photo"`)}<span>${i+1} of ${pics.length}</span>${button('photo-view','›','icon-button',`data-keep data-photo="${escape(pics[(i+1)%pics.length].id)}" data-line="${line}" aria-label="Next photo"`)}</div>`:'';
+  const html=`<figure class="photo-view"><div class="photo-frame"><img id="photo-full" src="${escape(pics[i].thumb)}" alt="Photo for ${escape(b.text)}"></div><figcaption class="help">Added ${escape(relativeDay(new Date(pics[i].created)))}</figcaption></figure>${nav}<div class="sheet-actions">${button('photo-delete','Delete photo','danger-text full',`data-photo="${escape(id)}" data-line="${line}"`)}</div>`;
+  const open=document.querySelector('.sheet-layer.open .sheet-body:has(.photo-view)');
+  if(open)open.innerHTML=html;else openSheet(html,{label:'Photo'});
+  const url=await fullPhoto(id),img=$('#photo-full');
+  if(url&&img){img.onload=()=>URL.revokeObjectURL(url);img.src=url;}
+}
+async function deletePhoto(id){
+  const cid=state.active,p=await removePhoto(id).catch(()=>null);if(!p)return;
+  const redraw=()=>{if(page==='run'&&state.active===cid){render();restorePosition();}};
+  redraw();
+  toast('Photo deleted.',{type:'success',action:{label:'Undo',run:async()=>{await restorePhoto(p);redraw();}}});
 }
 function noteSheet(line){
   const c=active(),b=tasks(run()).find(t=>t.line===line);if(!c||!b)return;
@@ -341,7 +378,7 @@ function renderHeader(){
   const search=button('command',SEARCH_ICON,'icon-button',`aria-label="Search (${shortcut})" title="Search (${shortcut})"`);
   if(page!=='run'||!c){header.innerHTML=`<div><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><strong>Cheklst</strong></div><div class="brand-tools"><span id="connection" class="status-dot ${navigator.onLine?'online':''}" title="${navigator.onLine?'Online':'Offline'}" aria-label="${navigator.onLine?'Online':'Offline'}"></span>${search}</div>`;return;}
   const r=run(),p=progressOf(r);
-  header.innerHTML=`<div class="run-title-row"><h1>${escape(c.title)}</h1>${search}${button('options','•••','icon-button','aria-label="Checklist options"')}</div><div class="progress" role="progressbar" aria-label="Checklist progress" aria-valuemin="0" aria-valuemax="${p.total||1}" aria-valuenow="${p.done}"><div style="width:${p.total?p.done/p.total*100:0}%"></div></div><div class="run-meta"><span class="stat">${escape(c.category)} · ${flowHTML('run-done',p.done)} of ${p.total} done${p.pending?` · ${p.pending} skipped`:''}</span><div class="mode-toggle" role="group" aria-label="View">${button('mode','☰ List',runMode==='list'?'selected':'',`data-mode="list" aria-pressed="${runMode==='list'}"`)}${button('mode','◎ Focus',runMode==='focus'?'selected':'',`data-mode="focus" aria-pressed="${runMode==='focus'}"`)}</div></div>`;
+  header.innerHTML=`<div class="run-title-row"><h1>${escape(c.title)}</h1>${search}${feature('voice')&&p.total&&!complete(r)?button('voice',MIC_ICON,'icon-button','aria-label="Hands-free mode" title="Hands-free mode"'):''}${button('options','•••','icon-button','aria-label="Checklist options"')}</div><div class="progress" role="progressbar" aria-label="Checklist progress" aria-valuemin="0" aria-valuemax="${p.total||1}" aria-valuenow="${p.done}"><div style="width:${p.total?p.done/p.total*100:0}%"></div></div><div class="run-meta"><span class="stat">${escape(c.category)} · ${flowHTML('run-done',p.done)} of ${p.total} done${p.pending?` · ${p.pending} skipped`:''}</span><div class="mode-toggle" role="group" aria-label="View">${button('mode','☰ List',runMode==='list'?'selected':'',`data-mode="list" aria-pressed="${runMode==='list'}"`)}${button('mode','◎ Focus',runMode==='focus'?'selected':'',`data-mode="focus" aria-pressed="${runMode==='focus'}"`)}</div></div>`;
 }
 function scheduleStrip(c){
   const last=lastDone(c),info=dueInfo(c);
@@ -576,12 +613,22 @@ function categoriesPage(){
 }
 
 // ---------- settings ----------
-function themeControl(){return `<label for="theme-choice">Appearance</label><select id="theme-choice">${[['auto','Match device'],['light','Light'],['dark','Dark']].map(([v,l])=>`<option value="${v}" ${window.cheklstTheme.preference===v?'selected':''}>${l}</option>`).join('')}</select><label class="switch inline"><input type="checkbox" id="ambient-choice" ${ambientEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Colors follow the time of day</span></label><p class="help">Mornings run warm, afternoons cool and bright, evenings golden, nights deep indigo. Each category also keeps its own color.</p><label class="switch inline"><input type="checkbox" id="sound-choice" ${soundEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Sounds when you check things off</span></label><p class="help">A soft tick that climbs in pitch as the list fills up, and a little tune when you finish.</p><label class="switch inline"><input type="checkbox" id="tips-choice" ${tipsEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Show tips on Home</span></label><p class="help">A friendly tip now and then about things Cheklst can do. Tips for features you already use don’t show.</p>`;}
+function themeControl(){return `<label for="theme-choice">Appearance</label><select id="theme-choice">${[['auto','Match device'],['light','Light'],['dark','Dark']].map(([v,l])=>`<option value="${v}" ${window.cheklstTheme.preference===v?'selected':''}>${l}</option>`).join('')}</select><label class="switch inline"><input type="checkbox" id="ambient-choice" ${ambientEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Colors follow the time of day</span></label><p class="help">Mornings run warm, afternoons cool and bright, evenings golden, nights deep indigo. Each category also keeps its own color.</p>`;}
+const toggle=(id,on,label,help)=>`<label class="switch inline"><input type="checkbox" id="${id}" ${on?'checked':''}><span class="slider" aria-hidden="true"></span><span>${label}</span></label><p class="help">${help}</p>`;
+function feelControl(){
+  return `<h3>While you check things off</h3>`+
+    toggle('haptics-choice',feature('haptics'),'Vibration','A little tap you can feel on each check, milestone and finish. On iPhone it works on iOS 18 and later, where Apple allows it.')+
+    toggle('sound-choice',soundEnabled(),'Sounds','A soft tick that climbs in pitch as the list fills up, and a little tune when you finish.')+
+    (awakeSupported()?toggle('awake-choice',awakeEnabled(),'Keep the screen on','Your phone won’t lock while a checklist is open. Handy when your hands are busy.'):'')+
+    toggle('photos-choice',feature('photos'),'Photos on items','Shows “＋ Photo” under items, so you can snap what the right part or the finished result looks like. Photos stay on this device.')+
+    toggle('voice-choice',feature('voice'),'Hands-free mode','Shows the microphone button on checklists. It reads each item aloud and listens for “done”, “skip”, “repeat” and “stop”.')+
+    toggle('tips-choice',tipsEnabled(),'Tips on Home','A friendly tip now and then about things Cheklst can do. Tips for features you already use don’t show.');
+}
 function settings(){
-  return `<h1>Settings</h1><div class="card">${themeControl()}</div>
+  return `<h1>Settings</h1><div class="card">${themeControl()}</div><div class="card feel">${feelControl()}</div>
   <div class="card stack"><h3>GitHub library</h3><label for="library-repo">Repository (owner/name)</label><input id="library-repo" value="${escape(state.library.repo)}" placeholder="${DEFAULT_REPO}" autocomplete="off" autocapitalize="off" spellcheck="false">${button('save-repo','Save & sync','primary')}<p class="help">${escape(libraryLine())}</p><p class="help">Checklists are Markdown files in category folders of that repository. Pushing to <code>main</code> publishes them; the app picks up changes when it syncs. The repository must be public for the app to read it.</p></div>
   <div class="card stack"><h3>Offline</h3><p class="help">The app itself is cached after your first visit. Checklists you create here are always stored on this device. GitHub checklists are stored only when “Save offline” is on for them.</p><p class="help" id="offline-status">Checking…</p></div>
-  <div class="card stack"><h3>Backup</h3>${button('backup','Download full backup','outline')}${button('import-backup','Restore from backup…','outline')}<p class="help">A backup includes your checklists, revisions, categories, progress and offline copies. There’s no automatic sync between devices.</p></div>
+  <div class="card stack"><h3>Backup</h3>${button('backup','Download full backup','outline')}${button('import-backup','Restore from backup…','outline')}<p class="help">A backup includes your checklists, revisions, categories, progress, photos and offline copies. There’s no automatic sync between devices.</p></div>
   <p class="help">Cheklst · build ${BUILD} · press ${shortcut} anywhere to search</p>`;
 }
 function history(){
@@ -591,11 +638,59 @@ function history(){
 function confirmSheet(title,description,action,{label='Confirm',danger=true}={}){
   openSheet(`<h2 class="sheet-title">${title}</h2><p class="help">${description}</p><div class="sheet-actions">${button(action,label,danger?'danger full':'primary full')}${button('close-sheet','Cancel','outline full')}</div>`,{label:title.replace(/<[^>]+>/g,'')});
 }
+// ---------- hands-free ----------
+function voiceItem(){
+  const r=run(),c=active();if(!r||!c||complete(r))return null;
+  const line=current(r),b=line===null?null:tasks(r).find(x=>x.line===line);if(!b)return null;
+  const p=progressOf(r),vars=runCalcs(parse(r.markdown),r.calc||{}).vars;
+  return {line,text:substitute(b.text,vars),label:`${Math.min(p.done+1,p.total)} of ${p.total} · ${c.title}`,hue:hueFor(c.category)};
+}
+function handsFree(){
+  if(!voiceItem())return;
+  learned('voice');
+  startVoice({read:voiceItem,act:cmd=>{const it=voiceItem();if(it)setTask(it.line,cmd==='done'?'done':'pending',{advance:false});},onExit:()=>{if(page==='run'){render();restorePosition();}}});
+}
+
+// ---------- sharing ----------
+// A readable version for people: headings, then ☐/☑ items with today's numbers filled in.
+function readableText(c,r){
+  const blocks=parse(r.markdown),vars=runCalcs(blocks,r.calc||{}).vars,out=[c.title,''];
+  for(const b of blocks){
+    if(b.kind==='heading'&&!(b.level===1&&b.text.trim()===c.title))out.push('',b.text.toUpperCase());
+    else if(b.kind==='task')out.push(`${r.states[b.line]==='done'?'☑':r.states[b.line]==='pending'?'◷':'☐'} ${'  '.repeat(Math.min(b.depth||0,4))}${substitute(b.text,vars)}`);
+  }
+  return out.join('\n').replace(/\n{3,}/g,'\n\n').trim()+'\n\nMade with Cheklst';
+}
+function shareSheet(){
+  const c=active(),opt=(action,icon,tone,title,sub)=>button(action,`<span class="share-icon" style="--tone:${tone}">${optIcon(icon)}</span><span class="copy"><strong>${title}</strong><small>${sub}</small></span>`,'share-option');
+  openSheet(`<div class="share" ${hueStyle(c.category)}><h2 class="sheet-title">Share “${escape(c.title)}”</h2><div class="share-list">${opt('share-text','message','calc(var(--cat) + 150)','As a message','A readable list with checkmarks')}${opt('share-file','file','var(--cat)','As a file','A Markdown file for Files, Notes or GitHub')}${opt('share-copy','clipboard','calc(var(--cat) + 70)','Copy','Paste it anywhere')}</div></div>`,{label:'Share checklist'});
+}
+async function shareAs(kind){
+  const c=active(),r=run();if(!c||!r)return;
+  learned('share');
+  const md=markdownOf(c,session)??r.markdown,name=`${c.title.replace(/[\\/:*?"<>|]/g,'-')}.md`;
+  try{
+    if(kind==='copy'){await navigator.clipboard.writeText(readableText(c,r));haptic(8);toast('Copied. Paste it anywhere.',{type:'success',icon:'📋'});return;}
+    if(kind==='text'){
+      if(navigator.share)await navigator.share({title:c.title,text:readableText(c,r)});
+      else{await navigator.clipboard.writeText(readableText(c,r));toast('Sharing isn’t available here, so it’s copied instead.',{type:'success',icon:'📋'});}
+      return;
+    }
+    const file=new File([md],name,{type:'text/markdown'});
+    if(navigator.canShare?.({files:[file]}))await navigator.share({files:[file],title:c.title});
+    else download(name,md,'text/markdown');
+  }catch(e){if(e?.name!=='AbortError')notice('That didn’t share. Try Copy instead.');}
+}
+
 // Checklist options: progress up top, a dock of quick actions, the repeat schedule as a card.
 const OPT_ICON={
   edit:'<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
   history:'<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/>',
   export:'<path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/>',
+  share:'<path d="M12 15V4"/><path d="M8 7.5L12 3.5l4 4"/><path d="M8 11H6.5A1.5 1.5 0 0 0 5 12.5v6A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-6a1.5 1.5 0 0 0-1.5-1.5H16"/>',
+  message:'<path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H10l-4 3.5V16H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/>',
+  file:'<path d="M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>',
+  clipboard:'<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5h6V7H9z"/>',
   restart:'<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/>',
   copy:'<rect x="8" y="8" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A1.5 1.5 0 0 1 6.5 5H15"/>',
   offline:'<path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6 11a3.5 3.5 0 0 0 1 7z"/><path d="M12 10v5"/><path d="M9.8 13l2.2 2.2 2.2-2.2"/>',
@@ -609,7 +704,7 @@ function optionsSheet(){
   const dock=[];
   if(c.source==='device')dock.push(['edit','Edit','edit'],['history','History','history']);
   else dock.push(['copy','Make a copy','copy'],null);
-  dock.push(['export','Export','export'],['reset-one','Restart','restart']);
+  dock.push(['share','Share','share'],['reset-one','Restart','restart']);
   html+=`<div class="opts-dock">${dock.map((d,i)=>d?button(d[0],`<span class="dock-icon">${optIcon(d[2])}</span><span>${d[1]}</span>`,`dock-item tone-${i}`,`style="--i:${i}"`):`<label class="dock-item switch tone-${i}" style="--i:${i}" title="Save this checklist on this device so it works without internet"><input type="checkbox" data-offline="${escape(c.id)}" ${c.offline?'checked':''} aria-label="Save “${escape(c.title)}” offline"><span class="dock-icon">${optIcon('offline')}</span><span class="switch-label">${c.offline?'Saved offline':'Online only'}</span></label>`).join('')}</div>`;
   // Schedule card: how often, when it's due, and a strip of recent completions.
   const done=c.completions||[],last=lastDone(c),due=nextDue(c),info=dueInfo(c),recent=Math.min(done.length,7);
@@ -808,6 +903,9 @@ function handle(action,b){
       return;
     }
     case 'note':learned('notes');return noteSheet(Number(b.dataset.line));
+    case 'photo-add':return pickPhoto(Number(b.dataset.line));
+    case 'photo-view':return viewPhoto(b.dataset.photo,Number(b.dataset.line));
+    case 'photo-delete':return deletePhoto(b.dataset.photo);
     case 'note-done':return;
     case 'note-expand':{const t=tasks(run()).find(x=>x.line===Number(b.dataset.line));if(t){const k=noteKey(t);openNotes.has(k)?openNotes.delete(k):openNotes.add(k);render();}return;}
     case 'note-delete':return noteSheet.remove?.();
@@ -847,10 +945,15 @@ function handle(action,b){
     case 'finish':if(change(s=>closeRun(s,s.active),false)){go('home');toast('Nice work. Progress cleared.',{type:'success',icon:'🎉'});}return;
     case 'delete':return confirmSheet(`Delete “${escape(active().title)}”?`,'This removes the checklist and its revision history from this device. You can undo right after.','do-delete',{label:'Delete checklist'});
     case 'do-delete':{const name=active().title;if(undoable(`Deleted “${name}”.`,s=>deleteChecklist(s,s.active),{redraw:false}))go('home');return;}
-    case 'copy':{const c=active();let newId;if(change(s=>{newId=copyChecklist(s,c.id,markdownOf(c,session)??run().markdown);},false)){startEditing({id:newId});}return;}
+    case 'copy':{const c=active();let newId;if(change(s=>{newId=copyChecklist(s,c.id,markdownOf(c,session)??run().markdown);},false)){copyPhotos(c.id,newId).catch(()=>{});startEditing({id:newId});}return;}
     case 'edit':return startEditing({id:state.active});
     case 'history':return go('history');
     case 'restore':if(change(s=>restore(s,s.active,id)))toast('Revision restored as the newest version.',{type:'success'});return;
+    case 'share':return shareSheet();
+    case 'voice':return handsFree();
+    case 'share-text':return shareAs('text');
+    case 'share-file':return shareAs('file');
+    case 'share-copy':return shareAs('copy');
     case 'export':{const c=active();return download(`${c.title.replace(/[\\/:*?"<>|]/g,'-')}.md`,markdownOf(c,session)??run().markdown,'text/markdown');}
     // editor
     case 'mode-visual':case 'mode-markdown':{
@@ -890,9 +993,9 @@ function handle(action,b){
     case 'delete-category':{const name=state.categories.find(c=>c.id===id)?.name;let moved=0;if(undoable(`Deleted “${name}”.`,s=>{moved=deleteCategory(s,id);},{redraw:false})){editingCategory=null;render();if(moved)toast(`${moved} checklist${moved===1?'':'s'} moved to ${UNCATEGORIZED}.`);}return;}
     // settings
     case 'save-repo':{let repo;try{repo=repoName($('#library-repo').value);}catch(err){notice(err.message);return;}if(change(s=>{s.library.repo=repo;s.library.syncedAt=null;}))sync();return;}
-    case 'backup':learned('backup');return download(`Cheklst-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(state,null,2),'application/json');
+    case 'backup':learned('backup');exportPhotos().catch(()=>[]).then(photos=>download(`Cheklst-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(photos.length?{...state,photos}:state,null,2),'application/json'));return;
     case 'import-backup':$('#backup-import').value='';$('#backup-import').click();return;
-    case 'restore-backup':if(backupCandidate&&change(s=>{for(const k of Object.keys(s))delete s[k];Object.assign(s,backupCandidate);},false)){backupCandidate=null;go('home');toast('Backup restored.',{type:'success'});}return;
+    case 'restore-backup':if(backupCandidate&&change(s=>{for(const k of Object.keys(s))delete s[k];Object.assign(s,backupCandidate);},false)){backupCandidate=null;const pics=backupPhotos;backupPhotos=null;go('home');if(pics)importPhotos(pics).then(()=>render(),e=>notice(`Photos weren’t restored: ${e.message}`));toast('Backup restored.',{type:'success'});}return;
   }
 }
 main.addEventListener('input',e=>{
@@ -936,6 +1039,10 @@ document.addEventListener('change',e=>{
   if(t.id==='ambient-choice'){setAmbientEnabled(t.checked);learned('colors');}
   if(t.id==='sound-choice'){setSoundEnabled(t.checked);learned('sound');}
   if(t.id==='tips-choice')setTipsEnabled(t.checked);
+  if(t.id==='awake-choice'){setAwakeEnabled(t.checked);learned('awake');}
+  if(t.id==='haptics-choice'){setFeature('haptics',t.checked);if(t.checked)haptic(10);}
+  if(t.id==='photos-choice')setFeature('photos',t.checked);
+  if(t.id==='voice-choice')setFeature('voice',t.checked);
   if(t.id==='sched-every'||t.id==='sched-unit'){setScheduleFields(true);document.querySelectorAll('[data-action="sched-preset"]').forEach(x=>{const match=x.dataset.unit===$('#sched-unit').value&&x.dataset.every===$('#sched-every').value;x.classList.toggle('selected',match);x.setAttribute('aria-pressed',String(match));});}
 });
 main.addEventListener('keydown',e=>{
@@ -961,8 +1068,9 @@ $('#backup-import').addEventListener('change',async e=>{
   const file=e.target.files[0];if(!file)return;
   try{
     if(file.size>20_000_000)throw new Error('Backup is too large.');
-    backupCandidate=validateState(JSON.parse(await file.text()));
-    confirmSheet('Replace everything on this device?',`The backup has ${backupCandidate.checklists.length} checklists and ${backupCandidate.categories.length} categories. Download a backup of your current data first.`,'restore-backup',{label:'Replace with backup'});
+    const raw=JSON.parse(await file.text());backupPhotos=Array.isArray(raw?.photos)?raw.photos:null;if(raw&&typeof raw==='object')delete raw.photos;
+    backupCandidate=validateState(raw);
+    confirmSheet('Replace everything on this device?',`The backup has ${backupCandidate.checklists.length} checklists${backupPhotos?.length?`, ${backupPhotos.length} photos`:''} and ${backupCandidate.categories.length} categories. Download a backup of your current data first.`,'restore-backup',{label:'Replace with backup'});
   }catch(err){notice(`Backup was not loaded: ${err.message}`);}
 });
 main.addEventListener('scroll',()=>{clearTimeout(scrollTimer);scrollTimer=setTimeout(savePosition,200);},{passive:true});
@@ -998,6 +1106,7 @@ async function init(){
     page=active()?'run':'home';main.classList.add('entering');render();if(page==='run')restorePosition();
     setTimeout(()=>main.classList.remove('entering'),900);
     offlineStatus();tickTimers();
+    loadPhotos(new Set(state.checklists.map(c=>c.id))).then(()=>{if(page==='run'){render();restorePosition();}}).catch(()=>{});
     if(navigator.onLine)sync({quiet:true});else await loadBundledIfEmpty(),render();
   }catch(e){
     locked=true;

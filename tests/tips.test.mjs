@@ -45,3 +45,15 @@ test('tips can be switched off', () => {
   setTipsEnabled(true);
   assert.ok(currentTip(0));
 });
+
+test('tips that do not apply are skipped', async () => {
+  data.clear();
+  const tip=TIPS.find(t=>t.id==='homescreen');
+  assert.ok(tip.hide,'home screen tip can hide itself');
+  globalThis.navigator??={};
+  Object.defineProperty(globalThis.navigator,'standalone',{value:true,configurable:true});
+  for(const t of TIPS)if(t.id!=='homescreen')learned(t.id);
+  assert.equal(currentTip(0),null,'installed already, nothing to show');
+  Object.defineProperty(globalThis.navigator,'standalone',{value:false,configurable:true});
+  assert.equal(currentTip(30*H)?.id,'homescreen');
+});

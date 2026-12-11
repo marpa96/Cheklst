@@ -6,6 +6,11 @@ export const TIPS=[
   {id:'swipe',icon:'👉',title:'Swipe to check',text:'In a list, swipe an item right to check it off, or left to skip it for later. Skipped items wait for you at the end.'},
   {id:'notes',icon:'📝',title:'Leave yourself notes',text:'Tap “Add a note” under any item. Things like “filter is model X-200” stick around for next time.'},
   {id:'repeat',icon:'🔁',title:'Make chores come back',text:'Tap ••• on a checklist, then the schedule card. Set it weekly, monthly, whatever. Home tells you when it’s due.'},
+  {id:'voice',icon:'🎙️',title:'Go hands-free',text:'Tap the microphone at the top of a checklist. Cheklst reads each item out loud, and you just say “done” or “skip”. Perfect when your hands are full.'},
+  {id:'photos',icon:'📷',title:'Snap it, don’t forget it',text:'Tap “＋ Photo” under any item to keep a picture with it, like the right filter or how the cables go. Photos stay on this phone.'},
+  {id:'share',icon:'📤',title:'Share a list',text:'Tap ••• on a checklist, then Share. Send it as a message with checkmarks, as a file, or just copy it. Great for packing with a friend.'},
+  {id:'homescreen',icon:'📲',title:'Put Cheklst on your Home Screen',text:'In Safari, tap Share, then Add to Home Screen. It opens full screen like an app, and the icon shows a red number when something’s due.',hide:()=>globalThis.navigator?.standalone||globalThis.matchMedia?.('(display-mode: standalone)').matches},
+  {id:'awake',icon:'☀️',title:'Your screen stays on',text:'While a checklist is open, your phone won’t dim or lock, so you can follow along with messy hands. You can change that in Settings.',action:'settings',cta:'Open Settings'},
   {id:'search',icon:'⚡',title:'Jump anywhere',text:'Tap the search bar to find any checklist, item or action in a couple of letters.',action:'command',cta:'Try it'},
   {id:'subs',icon:'🗂️',title:'Organize with subcategories',text:'Split a category into smaller groups, like Kitchen and Bathroom inside Home.',action:'categories',cta:'Set them up'},
   {id:'sound',icon:'🔔',title:'Hear your progress',text:'Turn on sounds and each check plays a soft note that climbs as the list fills up. Finishing gets a little tune.',action:'settings',cta:'Open Settings'},
@@ -30,7 +35,7 @@ export function setTipsEnabled(on){store.set({...read(),off:!on});}
 
 // The next tip: one you haven't seen and don't use; then repeats of ones you still don't use.
 function pick(s,after=null){
-  const open=TIPS.filter(t=>!s.learned.includes(t.id)&&t.id!==after);
+  const open=TIPS.filter(t=>!s.learned.includes(t.id)&&t.id!==after&&!t.hide?.());
   return open.find(t=>!s.seen.includes(t.id))||open[0]||null;
 }
 // The tip to show right now, or null. Stays the same until dismissed or a day passes.
