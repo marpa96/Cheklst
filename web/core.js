@@ -144,10 +144,11 @@ export function sortChecklists(list){
 // ---- Device checklists ----
 export function saveDraft(state) {
   const d=state.draft;
-  const title=d?.title?.trim(),category=d?.category?.trim()||UNCATEGORIZED;
+  const title=d?.title?.trim(),category=d?.category?.trim()||UNCATEGORIZED,sub=d?.sub?.trim()||'';
   if(!title) throw new Error('Give the checklist a name.');
   if(typeof d.markdown!=='string')throw new Error('Nothing to save.');
   ensureCategory(state,category);
+  const subName=sub?ensureSub(state,category,sub):'';
   let c=state.checklists.find(c=>c.id===d.checklistId&&c.source==='device');
   if(c) {
     if(latest(c).markdown!==d.markdown || c.title!==title || c.category!==category) c.revisions.push(revision(d.markdown,{title,category}));
@@ -156,6 +157,7 @@ export function saveDraft(state) {
     c={id:uid(),source:'device',title,category,revisions:[revision(d.markdown,{title,category})]};
     state.checklists.push(c);
   }
+  if(subName)c.sub=subName;else delete c.sub;
   state.draft=null;
   return c.id;
 }
@@ -177,6 +179,7 @@ export function copyChecklist(state,id,markdown){
   const title=c.source==='device'?c.title+' (copy)':c.title;
   const copy={id:uid(),source:'device',title,category:c.category,revisions:[revision(clean,{title,category:c.category})]};
   if(c.notes?.length)copy.notes=structuredClone(c.notes);
+  if(c.sub)copy.sub=c.sub;
   state.checklists.push(copy);return copy.id;
 }
 
@@ -212,10 +215,67 @@ export function deleteCategory(state,id){
   if(state.checklists.some(c=>c.source==='library'&&c.category===cat.name&&!c.retired))throw new Error('This category still has GitHub library checklists. Move or delete them in GitHub first.');
   const moved=state.checklists.filter(c=>c.source==='device'&&c.category===cat.name);
   if(moved.length)ensureCategory(state,UNCATEGORIZED);
-  for(const c of moved)c.category=UNCATEGORIZED;
+  for(const c of moved){c.category=UNCATEGORIZED;delete c.sub;}
   state.categories=state.categories.filter(c=>c.id!==id);
   return moved.length;
 }
+// Move a category from one position to another (drag and drop).
+export function reorderCategory(state,from,to){state.categories=reorder(state.categories,from,to);}
+export function reorder(list,from,to){
+  const out=[...list];if(from<0||from>=out.length||to<0||to>=out.length||from===to)return out;
+  const [x]=out.splice(from,1);out.splice(to,0,x);return out;
+}
+
+// ---- Subcategories ----
+// Sections inside a category (Home › Kitchen, Bathroom…), kept in order on the category.
+// A checklist's `sub` names one. GitHub checklists get theirs from a subfolder.
+const findCategory=(state,id)=>{const cat=state.categories.find(c=>c.id===id);if(!cat)throw new Error('Category not found.');return cat;};
+const subName=name=>{
+  name=String(name??'').trim();
+  if(!name)throw new Error('Name the subcategory.');
+  if(name.length>60)throw new Error('Keep subcategory names under 60 characters.');
+  return name;
+};
+const libraryUses=(state,cat,sub)=>state.checklists.some(c=>c.source==='library'&&!c.retired&&c.category===cat.name&&c.sub===sub);
+export function subsOf(state,categoryName){return state.categories.find(c=>c.name===categoryName)?.subs??[];}
+export function ensureSub(state,categoryName,name){
+  const cat=ensureCategory(state,categoryName);name=subName(name);
+  cat.subs??=[];
+  const found=cat.subs.find(s=>sameName(s,name));if(found)return found;
+  cat.subs.push(name);return name;
+}
+export function addSub(state,categoryId,name){
+  const cat=findCategory(state,categoryId);name=subName(name);
+  if((cat.subs||[]).some(s=>sameName(s,name)))throw new Error(`“${cat.name}” already has a “${name}” subcategory.`);
+  cat.subs=[...(cat.subs||[]),name];return name;
+}
+export function renameSub(state,categoryId,old,name){
+  const cat=findCategory(state,categoryId);name=subName(name);
+  if(!(cat.subs||[]).includes(old))throw new Error('Subcategory not found.');
+  if(name===old)return;
+  if(cat.subs.some(s=>s!==old&&sameName(s,name)))throw new Error(`“${cat.name}” already has a “${name}” subcategory.`);
+  if(libraryUses(state,cat,old))throw new Error('This subcategory is a folder in your GitHub library. Rename the folder there.');
+  cat.subs=cat.subs.map(s=>s===old?name:s);
+  for(const c of state.checklists)if(c.category===cat.name&&c.sub===old)c.sub=name;
+  if(state.draft?.category===cat.name&&state.draft.sub===old)state.draft.sub=name;
+}
+export function deleteSub(state,categoryId,name){
+  const cat=findCategory(state,categoryId);
+  if(libraryUses(state,cat,name))throw new Error('This subcategory is a folder in your GitHub library. Move or delete it there.');
+  cat.subs=(cat.subs||[]).filter(s=>s!==name);if(!cat.subs.length)delete cat.subs;
+  let moved=0;
+  for(const c of state.checklists)if(c.category===cat.name&&c.sub===name){delete c.sub;moved++;}
+  if(state.draft?.category===cat.name&&state.draft.sub===name)state.draft.sub='';
+  return moved;
+}
+export function reorderSub(state,categoryId,from,to){const cat=findCategory(state,categoryId);cat.subs=reorder(cat.subs||[],from,to);}
+// Put a checklist in a subcategory of its category ('' = none).
+export function setSub(state,id,name){
+  const c=state.checklists.find(c=>c.id===id);if(!c)return;
+  if(c.source==='library')throw new Error('GitHub checklists get their subcategory from their folder. Move the file there.');
+  if(name)c.sub=ensureSub(state,c.category,name);else delete c.sub;
+}
+
 export function moveCategory(state,id,direction){
   const i=state.categories.findIndex(c=>c.id===id),j=i+direction;
   if(i<0||j<0||j>=state.categories.length)return;
@@ -228,12 +288,16 @@ export function validateState(s) {
   const safeID=id=>typeof id==='string'&&/^[A-Za-z0-9_-]+$/.test(id)&&!['__proto__','constructor','prototype'].includes(id);
   if(s?.schema!==1 || !Array.isArray(s.checklists) || !Array.isArray(s.categories) || !record(s.runs)) throw new Error('Unsupported or damaged Cheklst data.');
   const catIDs=new Set();
-  for(const c of s.categories){if(!safeID(c.id)||catIDs.has(c.id)||typeof c.name!=='string'||!c.name.trim())throw new Error('Invalid category data.');catIDs.add(c.id);}
+  for(const c of s.categories){
+    if(!safeID(c.id)||catIDs.has(c.id)||typeof c.name!=='string'||!c.name.trim())throw new Error('Invalid category data.');catIDs.add(c.id);
+    if(c.subs!==undefined&&(!Array.isArray(c.subs)||c.subs.some(n=>typeof n!=='string'||!n.trim()||n.length>60)||new Set(c.subs.map(n=>n.trim().toLowerCase())).size!==c.subs.length))throw new Error('Invalid subcategories.');
+  }
   const ids=new Set();
   for(const c of s.checklists) {
     if(!safeID(c.id) || ids.has(c.id) || typeof c.title!=='string' || typeof c.category!=='string' || !['device','library'].includes(c.source)) throw new Error('Invalid checklist data.');
     ids.add(c.id);
     if(!validSchedule(c.schedule))throw new Error('Invalid repeat schedule.');
+    if(c.sub!==undefined&&(typeof c.sub!=='string'||!c.sub.trim()))throw new Error('Invalid subcategory.');
     if(c.nextDue!==undefined&&!/^\d{4}-\d{2}-\d{2}$/.test(c.nextDue))throw new Error('Invalid due date.');
     if(c.completions!==undefined&&(!Array.isArray(c.completions)||c.completions.some(d=>typeof d!=='string'||!Number.isFinite(Date.parse(d)))))throw new Error('Invalid completion history.');
     if(c.notes!==undefined&&(!Array.isArray(c.notes)||c.notes.some(n=>!record(n)||typeof n.key!=='string'||typeof n.text!=='string'||n.text.length>NOTE_LIMIT||!Number.isFinite(Date.parse(n.updated)))))throw new Error('Invalid item notes.');
@@ -254,7 +318,7 @@ export function validateState(s) {
     if(Object.keys(r.states).some(line=>!lines.has(line)))throw new Error('Saved progress references missing items.');
   }
   if(s.active!==null && (!ids.has(s.active)||!s.runs[s.active])) throw new Error('Invalid active checklist.');
-  if(s.draft && (typeof s.draft.title!=='string' || typeof s.draft.category!=='string' || (s.draft.markdown!==undefined&&typeof s.draft.markdown!=='string') || (s.draft.rows!==undefined&&!Array.isArray(s.draft.rows)))) throw new Error('Invalid editing draft.');
+  if(s.draft && (typeof s.draft.title!=='string' || typeof s.draft.category!=='string' || (s.draft.markdown!==undefined&&typeof s.draft.markdown!=='string') || (s.draft.sub!==undefined&&typeof s.draft.sub!=='string') || (s.draft.rows!==undefined&&!Array.isArray(s.draft.rows)))) throw new Error('Invalid editing draft.');
   if(!record(s.library))throw new Error('Invalid library settings.');
   return s;
 }

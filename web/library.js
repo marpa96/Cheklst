@@ -1,7 +1,7 @@
 // The GitHub checklist library: validation, download and merge into device state.
 // Library checklists are read-only in the app (make an editable copy to change one).
 // Their text is kept on the device only when the checklist's "Save offline" toggle is on.
-import {ensureCategory} from './core.js';
+import {ensureCategory,ensureSub} from './core.js';
 import {parseRepeat} from './schedule.js';
 
 export const FORMAT='cheklst-library-v1';
@@ -19,6 +19,7 @@ export function validatePackage(pkg){
     if(typeof c.id!=='string'||!/^lib-[a-f0-9]{16}$/.test(c.id))fail('Invalid library checklist ID.');
     if(ids.has(c.id))fail('Duplicate library checklist '+c.path);ids.add(c.id);
     for(const key of ['path','title','category','markdown','hash'])if(typeof c[key]!=='string'||(key!=='markdown'&&!c[key].trim()))fail(`${c.path||c.id}: ${key} is required.`);
+    if(c.subcategory!==undefined&&c.subcategory!==null&&(typeof c.subcategory!=='string'||!c.subcategory.trim()||c.subcategory.length>60))fail(c.path+': invalid subcategory.');
     if(c.path.startsWith('/')||c.path.split(/[\\/]/).includes('..'))fail('Invalid library path '+c.path);
     if(c.sequence!==null&&c.sequence!==undefined&&!Number.isSafeInteger(c.sequence))fail(c.path+': invalid order.');
     bytes+=c.markdown.length;if(bytes>MAX)fail('Library exceeds 8 MB.');
@@ -31,18 +32,23 @@ export function applyLibrary(state,pkg,session={},{repo=state.library?.repo}={})
   validatePackage(pkg);
   const counts={added:0,updated:0,removed:0};
   for(const name of pkg.categories)ensureCategory(state,name);
+  // Subfolders become subcategories, in folder order (new ones are added after yours).
+  for(const [name,subs] of Object.entries(pkg.subcategories??{}))if(Array.isArray(subs))for(const sub of subs)if(typeof sub==='string'&&sub.trim())ensureSub(state,name,sub);
   const present=new Set();
   for(const item of pkg.checklists){
     present.add(item.id);session[item.id]=item.markdown;
     ensureCategory(state,item.category);
+    const sub=item.subcategory?ensureSub(state,item.category,item.subcategory):null;
     const fields={path:item.path,title:item.title,category:item.category,sequence:item.sequence??null,hash:item.hash};
     const c=state.checklists.find(c=>c.id===item.id);
     if(c&&c.source!=='library')continue; // never touch a device checklist
     // A <!-- repeat: … --> line in the Markdown sets the schedule until it's changed in the app.
     const repeat=parseRepeat(item.markdown);
+    if(sub)fields.sub=sub;
     if(!c){state.checklists.push({id:item.id,source:'library',offline:false,...fields,...(repeat?{schedule:repeat}:{})});counts.added++;continue;}
+    if(!sub)delete c.sub;
     if(c.schedule===undefined&&repeat)c.schedule=repeat;
-    if(c.hash!==item.hash||c.title!==item.title||c.category!==item.category||c.path!==item.path||c.retired)counts.updated++;
+    if(c.hash!==item.hash||c.title!==item.title||c.category!==item.category||c.path!==item.path||(c.sub??null)!==sub||c.retired)counts.updated++;
     Object.assign(c,fields);delete c.retired;
     if(c.offline)c.markdown=item.markdown;
   }

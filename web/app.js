@@ -1,5 +1,6 @@
 import {renderInline,webLinks} from './links.js';
-import {inProgress,syncCompletion,parse,latest,newState,markdownOf,openChecklist,versionOf,tasks,current,complete,setItem,restart,closeRun,nextChecklist,sortChecklists,saveDraft,restore,deleteChecklist,copyChecklist,addCategory,renameCategory,deleteCategory,moveCategory,ensureCategory,validateState,persistable,automaticTarget,UNCATEGORIZED,noteKey,getNote,setNote,NOTE_LIMIT} from './core.js';
+import {inProgress,syncCompletion,parse,latest,newState,markdownOf,openChecklist,versionOf,tasks,current,complete,setItem,restart,closeRun,nextChecklist,sortChecklists,saveDraft,restore,deleteChecklist,copyChecklist,addCategory,renameCategory,deleteCategory,moveCategory,ensureCategory,validateState,persistable,automaticTarget,UNCATEGORIZED,noteKey,getNote,setNote,NOTE_LIMIT,reorder,reorderCategory,subsOf,addSub,renameSub,deleteSub,reorderSub} from './core.js';
+import {sortable,GRIP} from './sortable.js';
 import {runCalcs,substitute,format,CALC_TEMPLATE} from './calc.js';
 import {applyLibrary,setOffline,downloadLibrary,repoName,DEFAULT_REPO} from './library.js';
 import {ROW_TYPES,CALLOUTS,markdownToRows,rowsToMarkdown,newRow,moveRow} from './editor.js';
@@ -13,11 +14,12 @@ import {runJS,runJSBlocks} from './jscalc.js';
 import {JS_TEMPLATE} from './jsrunner.js';
 import {dueInfo,dueList,lastDone,nextDue,relativeDay,describeSchedule,addInterval,dayKey,setSchedule,recordCompletion,UNITS} from './schedule.js';
 
-export const BUILD='5';
+export const BUILD='6';
 const KEY='cheklst.state.v1',MODE_KEY='cheklst.runMode.v1';
 const $=s=>document.querySelector(s), main=$('#main');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const button=(action,text,cls='',extra='')=>`<button type="button" data-action="${action}" class="${cls}" ${extra}>${text}</button>`;
+const gripButton=what=>`<button type="button" class="grip" data-sort-handle aria-label="Move ${what}: drag, or press the up and down arrow keys" title="Drag to move">${GRIP}</button>`;
 const isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
 
 let state, page='home', categoryId=null, editingCategory=null, backupCandidate=null, locked=false;
@@ -103,7 +105,7 @@ function checklistRow(c,i=0){
   const last=lastDone(c),due=dueInfo(c);
   const status=r?`In progress · ${p.done}/${p.total}`:last?`Done ${relativeDay(last)}`:c.source==='library'?'From GitHub':'Created in app';
   const unavailable=!r&&!available(c);
-  return `<div class="procedure-row ${unavailable?'unavailable':''}" style="--i:${i}" data-search="${escape(c.title+' '+c.category)}"><button type="button" class="procedure" data-action="open" data-id="${escape(c.id)}">${r?ring(p.total?p.done/p.total:0):'<span class="ring empty" aria-hidden="true"></span>'}<span class="copy"><strong>${escape(c.title)}</strong><small>${escape(status)}${c.schedule?` · ${escape(describeSchedule(c.schedule))}`:''}${unavailable?' · needs internet':''}</small>${due?dueChip(due):''}</span><span class="chevron">›</span></button>${offlineToggle(c)}</div>`;
+  return `<div class="procedure-row ${unavailable?'unavailable':''}" style="--i:${i}" data-search="${escape(c.title+' '+c.category+' '+(c.sub||''))}"><button type="button" class="procedure" data-action="open" data-id="${escape(c.id)}">${r?ring(p.total?p.done/p.total:0):'<span class="ring empty" aria-hidden="true"></span>'}<span class="copy"><strong>${escape(c.title)}</strong><small>${escape(status)}${c.schedule?` · ${escape(describeSchedule(c.schedule))}`:''}${unavailable?' · needs internet':''}</small>${due?dueChip(due):''}</span><span class="chevron">›</span></button>${offlineToggle(c)}</div>`;
 }
 function libraryLine(){
   const l=state.library;
@@ -148,12 +150,25 @@ function home(){
   html+=`<div class="library-line"><span class="dot ${library.busy?'busy':state.library.syncedAt&&!state.library.bundled?'ok':''}" aria-hidden="true"></span><p class="help" id="library-status">${escape(libraryLine())}</p>${button('sync',library.busy?'Syncing…':'Sync','small outline',library.busy?'disabled':'')}</div>`;
   return html;
 }
+// A category's checklists: loose ones first, then one section per subcategory, in order.
+function groupedList(cat,list,{empties=true}={}){
+  const subs=cat.subs||[],loose=list.filter(c=>!c.sub||!subs.includes(c.sub));
+  let html=loose.map(checklistRow).join('');
+  for(const sub of subs){
+    const items=list.filter(c=>c.sub===sub);
+    if(!items.length&&!empties)continue;
+    html+=`<section class="sub-section" data-group><div class="sub-head"><h2>${escape(sub)}</h2><span class="sub-count">${items.length}</span>${empties?button('sub-options','•••','sub-menu',`data-id="${escape(cat.id)}" data-sub="${escape(sub)}" aria-label="${escape(sub)} options"`):''}</div>`;
+    html+=items.length?items.map(checklistRow).join(''):`<p class="sub-empty">Nothing here yet. ${button('new','＋ Add a checklist','link-button',`data-category="${escape(cat.name)}" data-sub="${escape(sub)}"`)}</p>`;
+    html+='</section>';
+  }
+  return html;
+}
 function categoryPage(){
   const cat=category();if(!cat){page='home';return home();}
   const list=checklistsIn(cat.name);
   let html=`${button('home','← Home','quiet back')}<header class="category-hero" ${hueStyle(cat.name)}><span class="cat-icon big">${categoryIcon(cat)}</span><div><h1>${escape(cat.name)}</h1><p class="subtitle">${list.length} checklist${list.length===1?'':'s'}</p></div></header>`;
-  html+=list.length?list.map(checklistRow).join(''):'<div class="card empty"><p>No checklists here yet.</p></div>';
-  html+=button('new','＋ New checklist in '+escape(cat.name),'primary full',`data-category="${escape(cat.name)}"`);
+  html+=list.length||cat.subs?.length?groupedList(cat,list):'<div class="card empty"><p>No checklists here yet.</p></div>';
+  html+=`<div class="category-actions">${button('new','＋ New checklist','primary',`data-category="${escape(cat.name)}"`)}${button('new-sub','＋ Subcategory','outline')}</div>`;
   if(list.some(c=>c.source==='library'))html+='<p class="help">“Save offline” keeps a GitHub checklist on this device so it opens without internet. Checklists you create in the app are always on this device.</p>';
   return html;
 }
@@ -161,7 +176,7 @@ function allPage(){
   let html=`${button('home','← Home','quiet back')}<h1>All checklists</h1><label for="search">Search</label><input id="search" type="search" placeholder="Find a checklist…" autocomplete="off"><div id="procedures">`;
   for(const cat of state.categories){
     const list=checklistsIn(cat.name);if(!list.length)continue;
-    html+=`<section data-group><h2>${categoryIcon(cat)} ${escape(cat.name)}</h2>${list.map(checklistRow).join('')}</section>`;
+    html+=`<section data-group><h2>${categoryIcon(cat)} ${escape(cat.name)}</h2>${groupedList(cat,list,{empties:false})}</section>`;
   }
   return html+'</div><p id="no-results" class="help" hidden>No matching checklists.</p>';
 }
@@ -238,10 +253,10 @@ function previewAllJS(){state.draft?.rows?.forEach((row,i)=>{if(row.type==='js')
 function noteFor(b){return getNote(active(),noteKey(b));}
 const openNotes=new Set();   // notes expanded to show every line (this session only)
 function noteHTML(b,note,r){
-  if(!note)return r?.states[b.line]==='done'?'':`<button type="button" class="add-note" data-action="note" data-line="${b.line}">＋ Add a note</button>`;
+  if(!note)return r?.states[b.line]==='done'?'':`<div class="note-line"><button type="button" class="add-note" data-action="note" data-line="${b.line}">＋ Add a note</button></div>`;
   const key=noteKey(b),lines=note.text.split('\n'),more=lines.length-1,open=openNotes.has(key);
   const toggle=more?`<button type="button" class="note-more" data-action="note-expand" data-line="${b.line}" aria-expanded="${open}">${open?'Show less':`${more} more line${more===1?'':'s'}`}</button>`:'';
-  return `<div class="item-note" title="Your note · ${escape(relativeDay(new Date(note.updated)))}"><span class="note-body" data-action="note" data-line="${b.line}">${renderInline(open?note.text:lines[0])}</span>${toggle}</div>`;
+  return `<div class="item-note" title="Your note · ${escape(relativeDay(new Date(note.updated)))}"><span class="note-body">${renderInline(open?note.text:lines[0])}</span><span class="note-links">${toggle}<button type="button" class="note-more" data-action="note" data-line="${b.line}">Edit note</button></span></div>`;
 }
 function noteSheet(line){
   const c=active(),b=tasks(run()).find(t=>t.line===line);if(!c||!b)return;
@@ -367,6 +382,15 @@ function celebrate(){
   confetti([h,(h+40)%360,(h+300)%360,palette()[1]]);
   requestAnimationFrame(()=>main.querySelector('.completion')?.scrollIntoView({behavior:reduced()?'instant':'smooth',block:'center'}));
 }
+// Drag to reorder: editor rows, categories and subcategories.
+sortable(main,(group,from,to,item,{keyboard}={})=>{
+  let ok=false;
+  if(group==='rows'&&state.draft?.rows)ok=change(s=>{s.draft.rows=reorder(s.draft.rows,from,to);});
+  else if(group==='categories')ok=change(s=>reorderCategory(s,from,to));
+  else if(group.startsWith('subs:'))ok=change(s=>reorderSub(s,group.slice(5),from,to));
+  if(ok)haptic(8);
+  if(ok&&keyboard)main.querySelectorAll(`[data-sort="${CSS.escape(group)}"]`)[to]?.querySelector('[data-sort-handle]')?.focus();
+});
 function bindGestures(){
   if(page!=='run')return;
   if(runMode==='list'){
@@ -458,11 +482,11 @@ const endScrub=e=>{if(!scrub||e.pointerId!==scrub.id)return;const moved=scrub.mo
 main.addEventListener('pointerup',endScrub);main.addEventListener('pointercancel',endScrub);
 
 // ---------- editor ----------
-function startEditing({id=null,categoryName=null}={}){
+function startEditing({id=null,categoryName=null,subName=''}={}){
   const c=id&&state.checklists.find(c=>c.id===id&&c.source==='device');
   if(state.draft&&(state.draft.checklistId??null)===(c?.id??null)){go('edit');return;} // resume unsaved draft
   const markdown=c?latest(c).markdown:'- [ ] \n';
-  const draft={checklistId:c?.id??null,title:c?.title??'',category:c?.category??categoryName??state.categories[0]?.name??UNCATEGORIZED,mode:'visual',rows:markdownToRows(markdown),markdown};
+  const draft={checklistId:c?.id??null,title:c?.title??'',category:c?.category??categoryName??state.categories[0]?.name??UNCATEGORIZED,sub:c?.sub??subName??'',mode:'visual',rows:markdownToRows(markdown),markdown};
   if(!draft.rows.length)draft.rows=[newRow('item')];
   if(change(s=>{s.draft=draft;},false))go('edit');
 }
@@ -472,6 +496,8 @@ function editor(){
   const cats=[...new Set([...state.categories.map(c=>c.name),d.category])];
   let html=`<div class="eyebrow">${d.checklistId?'EDIT CHECKLIST':'NEW CHECKLIST'}</div><label for="draft-title">Name</label><input id="draft-title" data-draft="title" value="${escape(d.title)}" placeholder="e.g. Weekend camping" autocomplete="off">`;
   html+=`<label for="draft-category">Category</label><div class="row"><select id="draft-category" data-draft="category">${cats.map(n=>`<option ${n===d.category?'selected':''}>${escape(n)}</option>`).join('')}</select>${button('new-category-inline','＋ New','outline small')}</div>`;
+  const subs=[...new Set([...subsOf(state,d.category),...(d.sub?[d.sub]:[])])];
+  html+=`<label for="draft-sub">Subcategory</label><div class="row"><select id="draft-sub" data-draft="sub"><option value="">None</option>${subs.map(n=>`<option ${n===d.sub?'selected':''}>${escape(n)}</option>`).join('')}</select>${button('new-sub-inline','＋ New','outline small')}</div>`;
   html+=`<div class="segmented" role="tablist">${button('mode-visual','Visual',d.mode==='visual'?'selected':'',`role="tab" aria-selected="${d.mode==='visual'}"`)}${button('mode-markdown','Markdown',d.mode==='markdown'?'selected':'',`role="tab" aria-selected="${d.mode==='markdown'}"`)}</div>`;
   if(d.mode==='markdown'){
     html+=`<textarea id="draft-markdown" class="source" data-draft="markdown" spellcheck="false">${escape(d.markdown)}</textarea><p class="help">Use <code>- [ ] item</code> for checkboxes, <code>## Heading</code> for sections, <code>&gt; note</code> for notes, and a <code>\`\`\`calc</code> block for calculations.</p>`;
@@ -506,7 +532,7 @@ function rowEditor(row,i,count){
     if(row.type==='note')body+=`<select data-row-callout="${i}" aria-label="Note style">${CALLOUTS.map(c=>`<option value="${c}" ${c===(row.callout||'')?'selected':''}>${c?c[0].toUpperCase()+c.slice(1):'Plain note'}</option>`).join('')}</select>`;
   }
   const indent=row.type==='item'?`${button('indent','⇤','',`data-row="${i}" data-dir="-1" aria-label="Outdent" ${row.depth?'':'disabled'}`)}${button('indent','⇥','',`data-row="${i}" data-dir="1" aria-label="Indent" ${row.depth>=4?'disabled':''}`)}`:'';
-  return `<div class="editor-row type-${row.type}" style="margin-left:${(row.depth||0)*14}px">${body}<div class="tools">${typeSelect}${indent}${button('move-row','↑','',`data-row="${i}" data-dir="-1" aria-label="Move up" ${i?'':'disabled'}`)}${button('move-row','↓','',`data-row="${i}" data-dir="1" aria-label="Move down" ${i<count-1?'':'disabled'}`)}${button('remove-row','✕','',`data-row="${i}" aria-label="Remove row"`)}</div></div>`;
+  return `<div class="editor-row type-${row.type}" data-sort="rows" style="margin-left:${(row.depth||0)*14}px">${body}<div class="tools">${gripButton('row')}${typeSelect}${indent}${button('remove-row','✕','',`data-row="${i}" aria-label="Remove row"`)}</div></div>`;
 }
 
 // ---------- categories ----------
@@ -515,9 +541,12 @@ function categoriesPage(){
   state.categories.forEach((cat,i)=>{
     const count=checklistsIn(cat.name).length,fromLibrary=visible().some(c=>c.source==='library'&&c.category===cat.name);
     if(editingCategory===cat.id){
-      html+=`<div class="card stack" ${hueStyle(cat.name)}><div class="row"><input id="edit-category-icon" class="icon-input" maxlength="4" value="${escape(cat.icon||'')}" placeholder="🙂" aria-label="Icon"><input id="edit-category-name" value="${escape(cat.name)}" ${fromLibrary?'readonly title="Set by the folder name in GitHub"':''}></div>${fromLibrary?'<p class="help">This name comes from a folder in your GitHub library; rename the folder there. You can change the icon here.</p>':''}<div class="row">${button('save-category','Save','primary',`data-id="${cat.id}"`)}${button('cancel','Cancel','outline')}</div>${fromLibrary?'':button('delete-category','Delete category','quiet danger-text',`data-id="${cat.id}"`)}</div>`;
+      const subs=cat.subs||[];
+      const subList=`<h3 class="mini-title">Subcategories</h3>${subs.length?`<div class="sub-list">${subs.map(sub=>`<div class="sub-row" data-sort="subs:${escape(cat.id)}">${gripButton(sub)}<span>${escape(sub)}</span>${button('sub-options','Edit','small quiet',`data-id="${escape(cat.id)}" data-sub="${escape(sub)}"`)}</div>`).join('')}</div>`:'<p class="help">Sections inside this category, like Kitchen and Bathroom in Home.</p>'}<div class="row"><input id="new-sub-name" placeholder="New subcategory" maxlength="60" autocomplete="off" aria-label="New subcategory name">${button('add-sub','Add','outline',`data-id="${escape(cat.id)}"`)}</div>`;
+      html+=`<div class="card stack" data-sort="categories" ${hueStyle(cat.name)}><div class="row"><input id="edit-category-icon" class="icon-input" maxlength="4" value="${escape(cat.icon||'')}" placeholder="🙂" aria-label="Icon"><input id="edit-category-name" value="${escape(cat.name)}" ${fromLibrary?'readonly title="Set by the folder name in GitHub"':''}></div>${fromLibrary?'<p class="help">This name comes from a folder in your GitHub library; rename the folder there. You can change the icon here.</p>':''}${subList}<div class="row">${button('save-category','Save','primary',`data-id="${cat.id}"`)}${button('cancel','Done','outline')}</div>${fromLibrary?'':button('delete-category','Delete category','quiet danger-text',`data-id="${cat.id}"`)}</div>`;
     }else{
-      html+=`<div class="category-row" style="--cat:${hueFor(cat.name)};--i:${i}"><span class="cat-icon">${categoryIcon(cat)}</span><span class="copy"><strong>${escape(cat.name)}</strong><small>${count} checklist${count===1?'':'s'}${fromLibrary?' · GitHub folder':''}</small></span>${button('move-category','↑','small quiet',`data-id="${cat.id}" data-dir="-1" aria-label="Move up" ${i?'':'disabled'}`)}${button('move-category','↓','small quiet',`data-id="${cat.id}" data-dir="1" aria-label="Move down" ${i<state.categories.length-1?'':'disabled'}`)}${button('edit-category','Edit','small outline',`data-id="${cat.id}"`)}</div>`;
+      const subCount=cat.subs?.length||0;
+      html+=`<div class="category-row" data-sort="categories" style="--cat:${hueFor(cat.name)};--i:${i}">${gripButton(cat.name)}<span class="cat-icon">${categoryIcon(cat)}</span><span class="copy"><strong>${escape(cat.name)}</strong><small>${count} checklist${count===1?'':'s'}${subCount?` · ${subCount} subcategor${subCount===1?'y':'ies'}`:''}${fromLibrary?' · GitHub folder':''}</small></span>${button('edit-category','Edit','small outline',`data-id="${cat.id}"`)}</div>`;
     }
   });
   return html;
@@ -568,6 +597,19 @@ function setScheduleFields(on){
 }
 function updateBadge(){
   try{const n=dueList(visible(),new Date(),{within:0}).filter(x=>x.info.due).length;(n?navigator.setAppBadge?.(n):navigator.clearAppBadge?.())?.catch?.(()=>{});}catch{}
+}
+function newSubSheet(catName,{forDraft=false}={}){
+  if(!catName)return;
+  openSheet(`<h2 class="sheet-title">New subcategory</h2><p class="subtitle">In ${escape(catName)}</p><input id="sheet-sub-name" placeholder="e.g. Kitchen, Bathroom, Garage" autocomplete="off" maxlength="60" autofocus><div class="sheet-actions">${button('sheet-add-sub','Add subcategory','primary full',`data-category="${escape(catName)}" ${forDraft?'data-draft':''}`)}</div>`,{label:'New subcategory'});
+}
+function subSheet(catId,sub){
+  const cat=state.categories.find(c=>c.id===catId);if(!cat)return;
+  const count=visible().filter(c=>c.category===cat.name&&c.sub===sub).length;
+  const fromLibrary=visible().some(c=>c.source==='library'&&c.category===cat.name&&c.sub===sub);
+  let html=`<h2 class="sheet-title">${escape(sub)}</h2><p class="subtitle">${escape(cat.name)} · ${count} checklist${count===1?'':'s'}</p>`;
+  if(fromLibrary)html+='<p class="help">This subcategory is a folder in your GitHub library. Rename or remove the folder there.</p>';
+  else html+=`<label for="sheet-sub-rename">Name</label><input id="sheet-sub-rename" value="${escape(sub)}" maxlength="60" autocomplete="off"><div class="sheet-actions">${button('sub-rename','Save','primary full',`data-id="${escape(catId)}" data-sub="${escape(sub)}"`)}${button('new','＋ New checklist here','outline full',`data-category="${escape(cat.name)}" data-sub="${escape(sub)}"`)}${button('sub-delete','Delete subcategory','danger-text full',`data-id="${escape(catId)}" data-sub="${escape(sub)}"`)}</div><p class="help">Deleting keeps its checklists; they move to the top of ${escape(cat.name)}.</p>`;
+  openSheet(html,{label:`${sub} options`});
 }
 function newCategorySheet(){
   openSheet(`<h2 class="sheet-title">New category</h2><div class="row"><input id="sheet-category-icon" class="icon-input" maxlength="4" placeholder="🙂" aria-label="Icon (emoji)"><input id="sheet-category-name" placeholder="e.g. Camping" autocomplete="off" autofocus></div><div class="sheet-actions">${button('sheet-add-category','Add category','primary full')}</div>`,{label:'New category'});
@@ -660,9 +702,12 @@ async function loadBundledIfEmpty(){
 // ---------- events ----------
 document.addEventListener('click',e=>{
   const link=e.target.closest('a[data-web-link]');if(link){if(!navigator.onLine){e.preventDefault();notice('This link needs internet.');}else savePosition();return;}
-  const b=e.target.closest('[data-action]');if(!b||b.disabled||!state)return;
+  const b=e.target.closest('[data-action]');
+  // Tapping anywhere on an item (not one of its buttons or links) checks it off.
+  if(!b){const task=e.target.closest('.task');if(task&&state&&page==='run'&&!e.target.closest('input,textarea,select,label'))setTask(Number(task.dataset.line),'done');return;}
+  if(b.disabled||!state)return;
   // Buttons inside a sheet close it first (input values stay readable while it animates out).
-  if(b.closest('.sheet')&&!b.hasAttribute('data-keep')&&b.dataset.action!=='sheet-add-category')closeSheet();
+  if(b.closest('.sheet')&&!b.hasAttribute('data-keep')&&!['sheet-add-category','sheet-add-sub','sub-rename'].includes(b.dataset.action))closeSheet();
   handle(b.dataset.action,b);
 });
 function handle(action,b){
@@ -675,7 +720,7 @@ function handle(action,b){
     case 'sync':return sync();
     case 'command':return openCommand(commandItems);
     case 'close-sheet':return;
-    case 'new':return startEditing({categoryName:b.dataset.category??(page==='category'?category()?.name:null)});
+    case 'new':return startEditing({categoryName:b.dataset.category??(page==='category'?category()?.name:null),subName:b.dataset.sub??''});
     case 'options':return optionsSheet();
     case 'schedule':return scheduleSheet(id);
     case 'sched-preset':{
@@ -700,6 +745,25 @@ function handle(action,b){
       return;
     }
     case 'mode':return setMode(b.dataset.mode);
+    case 'new-sub-inline':return newSubSheet(state.draft?.category,{forDraft:true});
+    case 'new-sub':return newSubSheet(category()?.name);
+    case 'sheet-add-sub':{
+      const name=$('#sheet-sub-name')?.value,catName=b.dataset.category;let added;
+      if(change(s=>{const cat=ensureCategory(s,catName);added=addSub(s,cat.id,name);if(b.hasAttribute('data-draft')&&s.draft)s.draft.sub=added;})){closeSheet();toast(`Added “${added}” to ${catName}.`,{type:'success'});}
+      return;
+    }
+    case 'sub-options':return subSheet(id,b.dataset.sub);
+    case 'sub-rename':{
+      const name=$('#sheet-sub-rename')?.value;
+      if(change(s=>renameSub(s,id,b.dataset.sub,name))){closeSheet();}
+      return;
+    }
+    case 'sub-delete':{const sub=b.dataset.sub;let moved=0;if(undoable(`Deleted “${sub}”.`,s=>{moved=deleteSub(s,id,sub);})&&moved)toast(`${moved} checklist${moved===1?'':'s'} moved out of “${sub}”.`);return;}
+    case 'add-sub':{
+      const input=$('#new-sub-name'),name=input?.value;
+      if(change(s=>addSub(s,id,name))){$('#new-sub-name')?.focus();}
+      return;
+    }
     case 'note':return noteSheet(Number(b.dataset.line));
     case 'note-done':return;
     case 'note-expand':{const t=tasks(run()).find(x=>x.line===Number(b.dataset.line));if(t){const k=noteKey(t);openNotes.has(k)?openNotes.delete(k):openNotes.add(k);render();}return;}
@@ -821,7 +885,8 @@ document.addEventListener('change',e=>{
   }
   if(t.dataset.calc){render();return;} // refresh {{values}} in items after editing an input
   if(t.dataset.calcBool){haptic(6);change(s=>{const r=s.runs[s.active];r.calc??={};r.calc[t.dataset.calcBool]=t.checked?'yes':'no';});return;}
-  if(t.dataset.draft==='category'){change(s=>{s.draft.category=t.value;});return;}
+  if(t.dataset.draft==='category'){change(s=>{s.draft.category=t.value;if(!subsOf(s,t.value).includes(s.draft.sub))s.draft.sub='';});return;}
+  if(t.dataset.draft==='sub'){change(s=>{s.draft.sub=t.value;},false);return;}
   if(t.dataset.rowType!==undefined){const i=Number(t.dataset.rowType);change(s=>{const r=s.draft.rows[i];r.type=t.value;if(t.value==='item')r.depth??=0;if(t.value==='note')r.callout??='';});return;}
   if(t.dataset.rowCallout!==undefined){const i=Number(t.dataset.rowCallout);change(s=>{s.draft.rows[i].callout=t.value;},false);return;}
   if(t.id==='theme-choice'){try{window.cheklstTheme.set(t.value);}catch{notice('Appearance could not be saved.');}}
@@ -837,9 +902,12 @@ main.addEventListener('keydown',e=>{
     const next=main.querySelector(`textarea[data-row="${i+1}"]`);next?.focus();next?.closest('.editor-row')?.classList.add('just-added');
   }
   if(e.key==='Enter'&&t.id==='new-category'){e.preventDefault();main.querySelector('[data-action="add-category"]').click();}
+  if(e.key==='Enter'&&t.id==='new-sub-name'){e.preventDefault();main.querySelector('[data-action="add-sub"]')?.click();}
 });
 document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.target.id==='sheet-category-name'){e.preventDefault();document.querySelector('[data-action="sheet-add-category"]')?.click();return;}
+  if(e.key==='Enter'&&e.target.id==='sheet-sub-name'){e.preventDefault();document.querySelector('[data-action="sheet-add-sub"]')?.click();return;}
+  if(e.key==='Enter'&&e.target.id==='sheet-sub-rename'){e.preventDefault();document.querySelector('[data-action="sub-rename"]')?.click();return;}
   const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.isContentEditable;
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if(state&&!locked&&!document.querySelector('.command'))openCommand(commandItems);return;}
   if(e.key==='/'&&!typing&&state&&!locked&&!document.querySelector('.sheet-layer')){e.preventDefault();openCommand(commandItems);}
