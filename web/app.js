@@ -8,6 +8,7 @@ import {detectWidgets,clock,stepFor,stepValue} from './widgets.js';
 import {startAmbient,phase,hueFor,palette,ambientEnabled,setAmbientEnabled} from './ambient.js';
 import {pageTransition,viewTransition,flowHTML,animateFlows,setFlow,haptic,confetti,swipeable,reduced} from './motion.js';
 import {toast} from './toast.js';
+import {currentTip,dismissTip,nextTip,learned,tipsEnabled,setTipsEnabled} from './tips.js';
 import {finishTitle,subline,took,milestone,pop,spark,chime,fanfare,soundEnabled,setSoundEnabled} from './fun.js';
 import {openSheet,closeSheet} from './sheet.js';
 import {openCommand} from './command.js';
@@ -15,7 +16,7 @@ import {runJS,runJSBlocks} from './jscalc.js';
 import {JS_TEMPLATE} from './jsrunner.js';
 import {dueInfo,dueList,lastDone,nextDue,relativeDay,describeSchedule,addInterval,dayKey,setSchedule,recordCompletion,UNITS} from './schedule.js';
 
-export const BUILD='7';
+export const BUILD='8';
 const KEY='cheklst.state.v1',MODE_KEY='cheklst.runMode.v1';
 const $=s=>document.querySelector(s), main=$('#main');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -67,6 +68,7 @@ function open(id){
   const prev=active(),prevRun=run();
   if(!change(s=>openChecklist(s,id,markdownOf(c,session)),false))return;
   go('run',{after:restorePosition});
+  if(inProgress(state).length>1)learned('multi');
   // Switching mid-checklist is fine: say where the other one went.
   if(prev&&prev.id!==id&&prevRun&&state.runs[prev.id]&&!complete(prevRun)){const p=progressOf(prevRun);toast(`“${prev.title}” is saved at ${p.done} of ${p.total}. It’s under In progress on Home.`,{icon:'⏸'});}
 }
@@ -119,6 +121,19 @@ function libraryLine(){
 const shortcut=isMac?'⌘K':'Ctrl K';
 const SEARCH_ICON='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
+// ---------- tips ----------
+function tipHTML(tip){
+  if(!tip)return '';
+  return `<aside class="tip-card" aria-label="Tip"><div class="tip-head"><span class="tip-icon" aria-hidden="true">${tip.icon}</span><span class="eyebrow">Did you know?</span>${button('tip-done','✕','tip-close','aria-label="Hide tips for today"')}</div><h3>${escape(tip.title)}</h3><p>${escape(tip.text)}</p><div class="tip-actions">${tip.action?button('tip-go',`${escape(tip.cta)} →`,'tip-cta',`data-tip="${tip.id}" data-go="${tip.action}"`):''}${button('tip-done','Got it','tip-quiet')}${button('tip-next','Another tip','tip-quiet')}</div></aside>`;
+}
+function swapTip(tip){
+  const slot=$('#tip-slot');if(!slot)return;
+  const old=slot.querySelector('.tip-card');
+  const put=()=>{slot.innerHTML=tipHTML(tip);};
+  if(!old||reduced()){put();return;}
+  old.classList.add('leaving');setTimeout(put,220);
+}
+
 // ---------- pages ----------
 function home(){
   const p=phase();
@@ -148,6 +163,7 @@ function home(){
     html+=button('category',`<span class="cat-icon">${categoryIcon(cat)}</span><strong>${escape(cat.name)}</strong><span class="count">${flowHTML(`cat-${cat.id}`,list.length)}</span>${running?`<span class="live">${running} in progress</span>`:''}`,'category-button',`data-id="${escape(cat.id)}" style="--cat:${hueFor(cat.name)};--i:${i}"`);
   });
   html+='</div>';
+  html+=`<div id="tip-slot">${tipHTML(currentTip())}</div>`;
   html+=`<div class="library-line"><span class="dot ${library.busy?'busy':state.library.syncedAt&&!state.library.bundled?'ok':''}" aria-hidden="true"></span><p class="help" id="library-status">${escape(libraryLine())}</p>${button('sync',library.busy?'Syncing…':'Sync','small outline',library.busy?'disabled':'')}</div>`;
   return html;
 }
@@ -395,7 +411,7 @@ sortable(main,(group,from,to,item,{keyboard}={})=>{
   if(group==='rows'&&state.draft?.rows)ok=change(s=>{s.draft.rows=reorder(s.draft.rows,from,to);});
   else if(group==='categories')ok=change(s=>reorderCategory(s,from,to));
   else if(group.startsWith('subs:'))ok=change(s=>reorderSub(s,group.slice(5),from,to));
-  if(ok)haptic(8);
+  if(ok){haptic(8);learned('drag');}
   if(ok&&keyboard)main.querySelectorAll(`[data-sort="${CSS.escape(group)}"]`)[to]?.querySelector('[data-sort-handle]')?.focus();
 });
 function bindGestures(){
@@ -407,7 +423,7 @@ function bindGestures(){
         onMove:dx=>{el.style.transform=`translateX(${dx*.85}px)`;el.dataset.swipe=dx>0?'done':'skip';el.style.setProperty('--reveal',Math.min(1,Math.abs(dx)/90));},
         onEnd:dx=>{
           const commit=Math.abs(dx)>90;el.style.transform='';delete el.dataset.swipe;
-          if(commit)setTask(line,dx>0?'done':'pending');
+          if(commit){learned('swipe');setTask(line,dx>0?'done':'pending');}
         },
       });
     });
@@ -560,7 +576,7 @@ function categoriesPage(){
 }
 
 // ---------- settings ----------
-function themeControl(){return `<label for="theme-choice">Appearance</label><select id="theme-choice">${[['auto','Match device'],['light','Light'],['dark','Dark']].map(([v,l])=>`<option value="${v}" ${window.cheklstTheme.preference===v?'selected':''}>${l}</option>`).join('')}</select><label class="switch inline"><input type="checkbox" id="ambient-choice" ${ambientEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Colors follow the time of day</span></label><p class="help">Mornings run warm, afternoons cool and bright, evenings golden, nights deep indigo. Each category also keeps its own color.</p><label class="switch inline"><input type="checkbox" id="sound-choice" ${soundEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Sounds when you check things off</span></label><p class="help">A soft tick that climbs in pitch as the list fills up, and a little tune when you finish.</p>`;}
+function themeControl(){return `<label for="theme-choice">Appearance</label><select id="theme-choice">${[['auto','Match device'],['light','Light'],['dark','Dark']].map(([v,l])=>`<option value="${v}" ${window.cheklstTheme.preference===v?'selected':''}>${l}</option>`).join('')}</select><label class="switch inline"><input type="checkbox" id="ambient-choice" ${ambientEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Colors follow the time of day</span></label><p class="help">Mornings run warm, afternoons cool and bright, evenings golden, nights deep indigo. Each category also keeps its own color.</p><label class="switch inline"><input type="checkbox" id="sound-choice" ${soundEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Sounds when you check things off</span></label><p class="help">A soft tick that climbs in pitch as the list fills up, and a little tune when you finish.</p><label class="switch inline"><input type="checkbox" id="tips-choice" ${tipsEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Show tips on Home</span></label><p class="help">A friendly tip now and then about things Cheklst can do. Tips for features you already use don’t show.</p>`;}
 function settings(){
   return `<h1>Settings</h1><div class="card">${themeControl()}</div>
   <div class="card stack"><h3>GitHub library</h3><label for="library-repo">Repository (owner/name)</label><input id="library-repo" value="${escape(state.library.repo)}" placeholder="${DEFAULT_REPO}" autocomplete="off" autocapitalize="off" spellcheck="false">${button('save-repo','Save & sync','primary')}<p class="help">${escape(libraryLine())}</p><p class="help">Checklists are Markdown files in category folders of that repository. Pushing to <code>main</code> publishes them; the app picks up changes when it syncs. The repository must be public for the app to read it.</p></div>
@@ -742,11 +758,11 @@ function handle(action,b){
     case 'open':return open(id);
     case 'resume':if(active())go('run',{after:restorePosition});return;
     case 'sync':return sync();
-    case 'command':return openCommand(commandItems);
+    case 'command':learned('search');return openCommand(commandItems);
     case 'close-sheet':return;
     case 'new':return startEditing({categoryName:b.dataset.category??(page==='category'?category()?.name:null),subName:b.dataset.sub??''});
     case 'options':return optionsSheet();
-    case 'schedule':return scheduleSheet(id);
+    case 'schedule':learned('repeat');return scheduleSheet(id);
     case 'sched-preset':{
       const on=!!b.dataset.unit;setScheduleFields(on);
       if(on){$('#sched-every').value=b.dataset.every;$('#sched-unit').value=b.dataset.unit;}
@@ -768,9 +784,12 @@ function handle(action,b){
       if(undoable(`Logged “${title}” as done today.`,s=>recordCompletion(s.checklists.find(x=>x.id===id))))closeSheet();
       return;
     }
-    case 'mode':return setMode(b.dataset.mode);
-    case 'new-sub-inline':return newSubSheet(state.draft?.category,{forDraft:true});
-    case 'new-sub':return newSubSheet(category()?.name);
+    case 'tip-done':dismissTip();return swapTip(null);
+    case 'tip-next':haptic(6);return swapTip(nextTip());
+    case 'tip-go':learned(b.dataset.tip);return handle(b.dataset.go,b);
+    case 'mode':if(b.dataset.mode==='focus')learned('focus');return setMode(b.dataset.mode);
+    case 'new-sub-inline':learned('subs');return newSubSheet(state.draft?.category,{forDraft:true});
+    case 'new-sub':learned('subs');return newSubSheet(category()?.name);
     case 'sheet-add-sub':{
       const name=$('#sheet-sub-name')?.value,catName=b.dataset.category;let added;
       if(change(s=>{const cat=ensureCategory(s,catName);added=addSub(s,cat.id,name);if(b.hasAttribute('data-draft')&&s.draft)s.draft.sub=added;})){closeSheet();toast(`Added “${added}” to ${catName}.`,{type:'success'});}
@@ -783,12 +802,12 @@ function handle(action,b){
       return;
     }
     case 'sub-delete':{const sub=b.dataset.sub;let moved=0;if(undoable(`Deleted “${sub}”.`,s=>{moved=deleteSub(s,id,sub);})&&moved)toast(`${moved} checklist${moved===1?'':'s'} moved out of “${sub}”.`);return;}
-    case 'add-sub':{
+    case 'add-sub':{learned('subs');
       const input=$('#new-sub-name'),name=input?.value;
       if(change(s=>addSub(s,id,name))){$('#new-sub-name')?.focus();}
       return;
     }
-    case 'note':return noteSheet(Number(b.dataset.line));
+    case 'note':learned('notes');return noteSheet(Number(b.dataset.line));
     case 'note-done':return;
     case 'note-expand':{const t=tasks(run()).find(x=>x.line===Number(b.dataset.line));if(t){const k=noteKey(t);openNotes.has(k)?openNotes.delete(k):openNotes.add(k);render();}return;}
     case 'note-delete':return noteSheet.remove?.();
@@ -838,7 +857,7 @@ function handle(action,b){
       const mode=action==='mode-visual'?'visual':'markdown';
       return change(s=>{const d=s.draft;if(d.mode===mode)return;if(mode==='markdown')d.markdown=rowsToMarkdown(d.rows);else{d.rows=markdownToRows(d.markdown);if(!d.rows.length)d.rows=[newRow('item')];}d.mode=mode;});
     }
-    case 'add-row':{change(s=>{s.draft.rows.push(newRow(b.dataset.type));});const last=[...main.querySelectorAll('textarea[data-row]')].at(-1);last?.focus();last?.closest('.editor-row')?.classList.add('just-added');return;}
+    case 'add-row':{if(['calc','js'].includes(b.dataset.type))learned('calc');change(s=>{s.draft.rows.push(newRow(b.dataset.type));});const last=[...main.querySelectorAll('textarea[data-row]')].at(-1);last?.focus();last?.closest('.editor-row')?.classList.add('just-added');return;}
     case 'remove-row':return change(s=>{s.draft.rows.splice(Number(b.dataset.row),1);if(!s.draft.rows.length)s.draft.rows.push(newRow('item'));});
     case 'move-row':return change(s=>{s.draft.rows=moveRow(s.draft.rows,Number(b.dataset.row),Number(b.dataset.dir));});
     case 'indent':return change(s=>{const r=s.draft.rows[Number(b.dataset.row)];r.depth=Math.max(0,Math.min(4,(r.depth||0)+Number(b.dataset.dir)));});
@@ -871,7 +890,7 @@ function handle(action,b){
     case 'delete-category':{const name=state.categories.find(c=>c.id===id)?.name;let moved=0;if(undoable(`Deleted “${name}”.`,s=>{moved=deleteCategory(s,id);},{redraw:false})){editingCategory=null;render();if(moved)toast(`${moved} checklist${moved===1?'':'s'} moved to ${UNCATEGORIZED}.`);}return;}
     // settings
     case 'save-repo':{let repo;try{repo=repoName($('#library-repo').value);}catch(err){notice(err.message);return;}if(change(s=>{s.library.repo=repo;s.library.syncedAt=null;}))sync();return;}
-    case 'backup':return download(`Cheklst-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(state,null,2),'application/json');
+    case 'backup':learned('backup');return download(`Cheklst-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(state,null,2),'application/json');
     case 'import-backup':$('#backup-import').value='';$('#backup-import').click();return;
     case 'restore-backup':if(backupCandidate&&change(s=>{for(const k of Object.keys(s))delete s[k];Object.assign(s,backupCandidate);},false)){backupCandidate=null;go('home');toast('Backup restored.',{type:'success'});}return;
   }
@@ -914,8 +933,9 @@ document.addEventListener('change',e=>{
   if(t.dataset.rowType!==undefined){const i=Number(t.dataset.rowType);change(s=>{const r=s.draft.rows[i];r.type=t.value;if(t.value==='item')r.depth??=0;if(t.value==='note')r.callout??='';});return;}
   if(t.dataset.rowCallout!==undefined){const i=Number(t.dataset.rowCallout);change(s=>{s.draft.rows[i].callout=t.value;},false);return;}
   if(t.id==='theme-choice'){try{window.cheklstTheme.set(t.value);}catch{notice('Appearance could not be saved.');}}
-  if(t.id==='ambient-choice')setAmbientEnabled(t.checked);
-  if(t.id==='sound-choice')setSoundEnabled(t.checked);
+  if(t.id==='ambient-choice'){setAmbientEnabled(t.checked);learned('colors');}
+  if(t.id==='sound-choice'){setSoundEnabled(t.checked);learned('sound');}
+  if(t.id==='tips-choice')setTipsEnabled(t.checked);
   if(t.id==='sched-every'||t.id==='sched-unit'){setScheduleFields(true);document.querySelectorAll('[data-action="sched-preset"]').forEach(x=>{const match=x.dataset.unit===$('#sched-unit').value&&x.dataset.every===$('#sched-every').value;x.classList.toggle('selected',match);x.setAttribute('aria-pressed',String(match));});}
 });
 main.addEventListener('keydown',e=>{
