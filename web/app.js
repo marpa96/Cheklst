@@ -8,13 +8,14 @@ import {detectWidgets,clock,stepFor,stepValue} from './widgets.js';
 import {startAmbient,phase,hueFor,palette,ambientEnabled,setAmbientEnabled} from './ambient.js';
 import {pageTransition,viewTransition,flowHTML,animateFlows,setFlow,haptic,confetti,swipeable,reduced} from './motion.js';
 import {toast} from './toast.js';
+import {finishTitle,subline,took,milestone,pop,spark,chime,fanfare,soundEnabled,setSoundEnabled} from './fun.js';
 import {openSheet,closeSheet} from './sheet.js';
 import {openCommand} from './command.js';
 import {runJS,runJSBlocks} from './jscalc.js';
 import {JS_TEMPLATE} from './jsrunner.js';
 import {dueInfo,dueList,lastDone,nextDue,relativeDay,describeSchedule,addInterval,dayKey,setSchedule,recordCompletion,UNITS} from './schedule.js';
 
-export const BUILD='6';
+export const BUILD='7';
 const KEY='cheklst.state.v1',MODE_KEY='cheklst.runMode.v1';
 const $=s=>document.querySelector(s), main=$('#main');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -121,7 +122,7 @@ const SEARCH_ICON='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><cir
 // ---------- pages ----------
 function home(){
   const p=phase();
-  let html=`<header class="hero"><span class="eyebrow">${escape(new Date().toLocaleDateString([], {weekday:'long',month:'long',day:'numeric'}))}</span><h1 class="greeting"><span class="grad">${p.greeting}</span> <span class="wave" aria-hidden="true">${p.icon}</span></h1></header>`;
+  let html=`<header class="hero"><span class="eyebrow">${escape(new Date().toLocaleDateString([], {weekday:'long',month:'long',day:'numeric'}))}</span><h1 class="greeting"><span class="grad">${p.greeting}</span> <span class="wave" aria-hidden="true">${p.icon}</span></h1><p class="hero-line">${escape(subline({phaseName:p.name,running:inProgress(state).length,due:dueList(visible().filter(c=>!state.runs[c.id]))}))}</p></header>`;
   html+=`<button type="button" class="search-pill" data-action="command">${SEARCH_ICON}<span>Search checklists, items, actions</span><kbd>${shortcut}</kbd></button>`;
   const running=inProgress(state);
   if(running.length){
@@ -140,7 +141,7 @@ function home(){
     html+='</div>';
   }
   html+=`<div class="row between section-head"><h2>Categories</h2>${button('categories','Edit','small quiet','aria-label="Manage categories"')}</div>`;
-  if(!state.categories.length)html+=`<div class="card empty"><p>No categories yet.</p>${button('categories','Create a category','primary')}</div>`;
+  if(!state.categories.length)html+=`<div class="card empty"><p>A blank slate. Make a category to get rolling.</p>${button('categories','Create a category','primary')}</div>`;
   html+='<div class="category-grid">';
   state.categories.forEach((cat,i)=>{
     const list=checklistsIn(cat.name),running=list.filter(c=>state.runs[c.id]).length;
@@ -167,7 +168,7 @@ function categoryPage(){
   const cat=category();if(!cat){page='home';return home();}
   const list=checklistsIn(cat.name);
   let html=`${button('home','← Home','quiet back')}<header class="category-hero" ${hueStyle(cat.name)}><span class="cat-icon big">${categoryIcon(cat)}</span><div><h1>${escape(cat.name)}</h1><p class="subtitle">${list.length} checklist${list.length===1?'':'s'}</p></div></header>`;
-  html+=list.length||cat.subs?.length?groupedList(cat,list):'<div class="card empty"><p>No checklists here yet.</p></div>';
+  html+=list.length||cat.subs?.length?groupedList(cat,list):'<div class="card empty"><p>Nothing here yet. Your first checklist is one tap away.</p></div>';
   html+=`<div class="category-actions">${button('new','＋ New checklist','primary',`data-category="${escape(cat.name)}"`)}${button('new-sub','＋ Subcategory','outline')}</div>`;
   if(list.some(c=>c.source==='library'))html+='<p class="help">“Save offline” keeps a GitHub checklist on this device so it opens without internet. Checklists you create in the app are always on this device.</p>';
   return html;
@@ -301,7 +302,7 @@ function widgetsHTML(b,r,text){
 }
 function taskHTML(b,r,vars){
   const status=r.states[b.line],now=current(r)===b.line,text=substitute(b.text,vars),note=noteFor(b);
-  return `<div class="task ${status==='done'?'done':''} ${note?'noted':''} ${status==='pending'?'skipped':''} ${now?'current':''}" id="line-${b.line}" data-line="${b.line}" style="margin-left:${Math.min(b.depth,8)*4}px"><button type="button" class="check" data-action="check" data-line="${b.line}" aria-pressed="${status==='done'}"><span class="box" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span class="item-copy">${now&&b.sectionPath.length?`<span class="item-context">${escape(b.sectionPath.join(' › '))}</span>`:''}${renderInline(text,{links:false})}</span></button><button type="button" class="pending-button" data-action="pending" data-line="${b.line}" aria-label="${status==='pending'?'Return item to checklist':'Skip for now'}" title="${status==='pending'?'Return to checklist':'Skip for now'}">${status==='pending'?'↩':'◷'}</button>${noteHTML(b,note,r)}${widgetsHTML(b,r,text)}${webLinks(text).map(link=>`<a class="external-link task-reference" data-web-link href="${escape(link.url)}" target="_blank" rel="noopener noreferrer">${escape(link.label)} ↗</a>`).join('')}</div>`;
+  return `<div class="task ${status==='done'?'done':''} ${note?'noted':''} ${status==='pending'?'skipped':''} ${now?'current':''}" id="line-${b.line}" data-line="${b.line}" style="margin-left:${Math.min(b.depth,8)*4}px"><button type="button" class="check" data-action="check" data-line="${b.line}" aria-pressed="${status==='done'}"><span class="box" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span class="item-copy">${now&&b.sectionPath.length?`<span class="item-context">${escape(b.sectionPath.join(' › '))}</span>`:''}<span class="strike">${renderInline(text,{links:false})}</span></span></button><button type="button" class="pending-button" data-action="pending" data-line="${b.line}" aria-label="${status==='pending'?'Return item to checklist':'Skip for now'}" title="${status==='pending'?'Return to checklist':'Skip for now'}">${status==='pending'?'↩':'◷'}</button>${noteHTML(b,note,r)}${widgetsHTML(b,r,text)}${webLinks(text).map(link=>`<a class="external-link task-reference" data-web-link href="${escape(link.url)}" target="_blank" rel="noopener noreferrer">${escape(link.label)} ↗</a>`).join('')}</div>`;
 }
 function blockHTML(b,r,calc){
   const vars=calc.vars;
@@ -338,8 +339,8 @@ function runBanners(c,r){
   return strip;
 }
 function completionHTML(){
-  const next=nextChecklist(state);
-  return `<div class="card completion"><div class="burst" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h2>All done.</h2><p class="help">Every item in “${escape(active().title)}” is checked. Logged as done ${escape(relativeDay(lastDone(active())??new Date()))}.${nextDue(active())?` Next due ${escape(relativeDay(nextDue(active())))}.`:''}</p>${next?button('open',`Next: ${escape(next.title)} →`,'primary full',`data-id="${escape(next.id)}"`):''}${button('finish','Finish & clear progress','outline full')}${button('home','Back home','quiet full')}</div>`;
+  const next=nextChecklist(state),r=run(),p=progressOf(r),time=r.completedAt&&r.started?took(r.started,r.completedAt):'';
+  return `<div class="card completion"><div class="burst" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div><h2>${escape(finishTitle(r.completedAt||active().id))}</h2><p class="finish-stats">${p.done} item${p.done===1?'':'s'}${time?` · ${escape(time)}`:''}</p><p class="help">Every item in “${escape(active().title)}” is checked. Logged as done ${escape(relativeDay(lastDone(active())??new Date()))}.${nextDue(active())?` Next due ${escape(relativeDay(nextDue(active())))}.`:''}</p>${next?button('open',`Next: ${escape(next.title)} →`,'primary full',`data-id="${escape(next.id)}"`):''}${button('finish','Finish & clear progress','outline full')}${button('home','Back home','quiet full')}</div>`;
 }
 function runner(){
   const c=active(),r=run(),t=tasks(r),blocks=parse(r.markdown).filter(b=>!(b.kind==='heading'&&b.level===1&&b.text.trim()===c.title)),calc=runCalcs(blocks,r.calc||{});
@@ -361,23 +362,29 @@ function focusHTML(blocks,r,calc){
   let html=`<div class="focus">${context}<div class="focus-stack">`;
   upcoming.slice().reverse().forEach((u,i)=>{html+=`<div class="focus-peek depth-${upcoming.length-i}" aria-hidden="true">${renderInline(substitute(u.text,calc.vars),{links:false})}</div>`;});
   html+=`<article class="focus-card" data-line="${b.line}" id="line-${b.line}" aria-live="polite"><div class="focus-top"><span class="eyebrow">${b.sectionPath.length?escape(b.sectionPath.join(' › ')):`ITEM ${p.done+p.pending+1-(r.states[line]==='pending'?1:0)} OF ${p.total}`}</span>${r.states[line]==='pending'?'<span class="chip">Skipped earlier</span>':''}</div><p class="focus-text">${renderInline(text,{links:false})}</p>${noteHTML(b,noteFor(b),r)}${widgetsHTML(b,r,text)}${webLinks(text).map(link=>`<a class="external-link" data-web-link href="${escape(link.url)}" target="_blank" rel="noopener noreferrer">${escape(link.label)} ↗</a>`).join('')}<div class="focus-actions">${button('focus-skip','◷ Skip','outline',`data-line="${b.line}"`)}${button('focus-done','✓ Done','primary',`data-line="${b.line}"`)}</div><span class="swipe-tag done" aria-hidden="true">DONE</span><span class="swipe-tag skip" aria-hidden="true">SKIP</span></article></div>`;
-  html+=`<p class="help center">${upcoming.length?`Up next: ${renderInline(substitute(upcoming[0].text,calc.vars),{links:false})}`:'Last one!'} · Swipe right for done, left to skip.</p></div>`;
+  html+=`<p class="help center">${upcoming.length?`Up next: ${renderInline(substitute(upcoming[0].text,calc.vars),{links:false})}`:'Last one! Bring it home.'} · Swipe right for done, left to skip.</p></div>`;
   return html;
 }
 
 // Check, skip, count — every path that changes an item goes through here.
 function setTask(line,action,{advance=true}={}){
-  const was=complete(run());
+  const was=complete(run()),before=progressOf(run()).done;
   // Checking an item off also stops its timer.
   if(!change(s=>{const r=s.runs[s.active];setItem(r,line,action);if(r.states[line]==='done'&&r.timers)delete r.timers[line];syncCompletion(s,s.active);}))return;
   const nowDone=run().states[line]==='done';
-  if(action==='done'&&nowDone){haptic(10);document.getElementById(`line-${line}`)?.classList.add('just-checked');}
+  const after=progressOf(run());
+  if(action==='done'&&nowDone){
+    haptic(10);const row=document.getElementById(`line-${line}`);row?.classList.add('just-checked');
+    spark(row?.querySelector('.box')||row?.querySelector('.focus-actions .primary'));
+    if(!complete(run()))chime(after.done,after.total);
+    const m=milestone(before,after.done,after.total);if(m){pop(m);haptic([8,40,8]);}
+  }
   if(complete(run())&&!was){celebrate();return;}
   if(!advance||runMode==='focus')return;
   const next=current(run());if(next!==null&&run().states[line])jump(automaticTarget(run()));
 }
 function celebrate(){
-  haptic([15,60,30]);
+  haptic([15,60,30]);fanfare();
   const h=Number(getComputedStyle(document.documentElement).getPropertyValue('--ctx'))||palette()[0];
   confetti([h,(h+40)%360,(h+300)%360,palette()[1]]);
   requestAnimationFrame(()=>main.querySelector('.completion')?.scrollIntoView({behavior:reduced()?'instant':'smooth',block:'center'}));
@@ -553,7 +560,7 @@ function categoriesPage(){
 }
 
 // ---------- settings ----------
-function themeControl(){return `<label for="theme-choice">Appearance</label><select id="theme-choice">${[['auto','Match device'],['light','Light'],['dark','Dark']].map(([v,l])=>`<option value="${v}" ${window.cheklstTheme.preference===v?'selected':''}>${l}</option>`).join('')}</select><label class="switch inline"><input type="checkbox" id="ambient-choice" ${ambientEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Colors follow the time of day</span></label><p class="help">Mornings run warm, afternoons cool and bright, evenings golden, nights deep indigo. Each category also keeps its own color.</p>`;}
+function themeControl(){return `<label for="theme-choice">Appearance</label><select id="theme-choice">${[['auto','Match device'],['light','Light'],['dark','Dark']].map(([v,l])=>`<option value="${v}" ${window.cheklstTheme.preference===v?'selected':''}>${l}</option>`).join('')}</select><label class="switch inline"><input type="checkbox" id="ambient-choice" ${ambientEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Colors follow the time of day</span></label><p class="help">Mornings run warm, afternoons cool and bright, evenings golden, nights deep indigo. Each category also keeps its own color.</p><label class="switch inline"><input type="checkbox" id="sound-choice" ${soundEnabled()?'checked':''}><span class="slider" aria-hidden="true"></span><span>Sounds when you check things off</span></label><p class="help">A soft tick that climbs in pitch as the list fills up, and a little tune when you finish.</p>`;}
 function settings(){
   return `<h1>Settings</h1><div class="card">${themeControl()}</div>
   <div class="card stack"><h3>GitHub library</h3><label for="library-repo">Repository (owner/name)</label><input id="library-repo" value="${escape(state.library.repo)}" placeholder="${DEFAULT_REPO}" autocomplete="off" autocapitalize="off" spellcheck="false">${button('save-repo','Save & sync','primary')}<p class="help">${escape(libraryLine())}</p><p class="help">Checklists are Markdown files in category folders of that repository. Pushing to <code>main</code> publishes them; the app picks up changes when it syncs. The repository must be public for the app to read it.</p></div>
@@ -568,15 +575,32 @@ function history(){
 function confirmSheet(title,description,action,{label='Confirm',danger=true}={}){
   openSheet(`<h2 class="sheet-title">${title}</h2><p class="help">${description}</p><div class="sheet-actions">${button(action,label,danger?'danger full':'primary full')}${button('close-sheet','Cancel','outline full')}</div>`,{label:title.replace(/<[^>]+>/g,'')});
 }
+// Checklist options: progress up top, a dock of quick actions, the repeat schedule as a card.
+const OPT_ICON={
+  edit:'<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+  history:'<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/>',
+  export:'<path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/>',
+  restart:'<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/>',
+  copy:'<rect x="8" y="8" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A1.5 1.5 0 0 1 6.5 5H15"/>',
+  offline:'<path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6 11a3.5 3.5 0 0 0 1 7z"/><path d="M12 10v5"/><path d="M9.8 13l2.2 2.2 2.2-2.2"/>',
+  repeat:'<path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13"/><path d="M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/>',
+};
+const optIcon=name=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${OPT_ICON[name]}</svg>`;
 function optionsSheet(){
-  const c=active();
-  let html=`<h2 class="sheet-title">${escape(c.title)}</h2><div class="sheet-list">`;
-  if(c.source==='device')html+=button('edit','✎ Edit checklist')+button('history','🕘 Revision history');
-  else html+=`<div class="row between sheet-row"><span>Save offline</span>${offlineToggle(c)}</div>`+button('copy','⧉ Make an editable copy');
-  html+=button('schedule',`🔁 Repeat & due date${c.schedule?` · ${escape(describeSchedule(c.schedule))}`:''}`,'',`data-id="${escape(c.id)}"`);
-  html+=button('export','⇩ Export Markdown')+button('reset-one','↺ Restart checklist')+button('close-run','✕ Close checklist (clear progress)');
-  if(c.source==='device')html+=button('delete','🗑 Delete checklist…','danger-text');
-  openSheet(html+'</div>',{label:'Checklist options'});
+  const c=active(),r=run(),p=progressOf(r),where=[c.category,c.sub].filter(Boolean).join(' › ');
+  const started=r.started?` · started ${relativeDay(new Date(r.started))}`:'';
+  let html=`<div class="opts" ${hueStyle(c.category)}><header class="opts-hero">${ring(p.total?p.done/p.total:0,`${p.done}/${p.total}`,'big opts-ring')}<h2 class="sheet-title">${escape(c.title)}</h2><p class="help">${escape(where+started)}</p></header>`;
+  const dock=[];
+  if(c.source==='device')dock.push(['edit','Edit','edit'],['history','History','history']);
+  else dock.push(['copy','Make a copy','copy'],null);
+  dock.push(['export','Export','export'],['reset-one','Restart','restart']);
+  html+=`<div class="opts-dock">${dock.map((d,i)=>d?button(d[0],`<span class="dock-icon">${optIcon(d[2])}</span><span>${d[1]}</span>`,`dock-item tone-${i}`,`style="--i:${i}"`):`<label class="dock-item switch tone-${i}" style="--i:${i}" title="Save this checklist on this device so it works without internet"><input type="checkbox" data-offline="${escape(c.id)}" ${c.offline?'checked':''} aria-label="Save “${escape(c.title)}” offline"><span class="dock-icon">${optIcon('offline')}</span><span class="switch-label">${c.offline?'Saved offline':'Online only'}</span></label>`).join('')}</div>`;
+  // Schedule card: how often, when it's due, and a strip of recent completions.
+  const done=c.completions||[],last=lastDone(c),due=nextDue(c),info=dueInfo(c),recent=Math.min(done.length,7);
+  const strip=Array.from({length:recent},()=>'<span class="hit"></span>').join('')+(c.schedule||due?'<span class="next"></span>':'');
+  html+=button('schedule',`<span class="sched-top ${info?.tone||''}"><span class="sched-name">${optIcon('repeat')}${c.schedule?escape(describeSchedule(c.schedule)):'Doesn’t repeat'}</span><span class="sched-due">${info?escape(info.label):c.schedule?'Not done yet':'Set a repeat ›'}</span></span>${strip?`<span class="sched-strip" aria-hidden="true">${strip}</span>`:''}<span class="sched-foot">${done.length?`Done ${done.length} time${done.length===1?'':'s'} · last ${escape(relativeDay(last))}`:'Never done yet. Finishing it logs it here.'}</span>`,'opts-sched',`data-id="${escape(c.id)}"`);
+  html+=`<div class="opts-end">${button('close-run','Close checklist','opts-pill')}${c.source==='device'?button('delete','Delete','opts-pill danger-pill'):''}</div></div>`;
+  openSheet(html,{label:'Checklist options'});
 }
 const UNIT_LABEL={day:'days',week:'weeks',month:'months',year:'years'};
 const sameSchedule=(a,b)=>(!a&&!b)||(!!a&&!!b&&a.every===b.every&&a.unit===b.unit);
@@ -891,6 +915,7 @@ document.addEventListener('change',e=>{
   if(t.dataset.rowCallout!==undefined){const i=Number(t.dataset.rowCallout);change(s=>{s.draft.rows[i].callout=t.value;},false);return;}
   if(t.id==='theme-choice'){try{window.cheklstTheme.set(t.value);}catch{notice('Appearance could not be saved.');}}
   if(t.id==='ambient-choice')setAmbientEnabled(t.checked);
+  if(t.id==='sound-choice')setSoundEnabled(t.checked);
   if(t.id==='sched-every'||t.id==='sched-unit'){setScheduleFields(true);document.querySelectorAll('[data-action="sched-preset"]').forEach(x=>{const match=x.dataset.unit===$('#sched-unit').value&&x.dataset.every===$('#sched-every').value;x.classList.toggle('selected',match);x.setAttribute('aria-pressed',String(match));});}
 });
 main.addEventListener('keydown',e=>{
