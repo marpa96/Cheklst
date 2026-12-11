@@ -20,7 +20,7 @@ import {runJS,runJSBlocks} from './jscalc.js';
 import {JS_TEMPLATE} from './jsrunner.js';
 import {dueInfo,dueList,lastDone,nextDue,relativeDay,describeSchedule,addInterval,dayKey,setSchedule,recordCompletion,UNITS} from './schedule.js';
 
-export const BUILD='9';
+export const BUILD='10';
 const KEY='cheklst.state.v1',MODE_KEY='cheklst.runMode.v1';
 const $=s=>document.querySelector(s), main=$('#main');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -617,7 +617,7 @@ function themeControl(){return `<label for="theme-choice">Appearance</label><sel
 const toggle=(id,on,label,help)=>`<label class="switch inline"><input type="checkbox" id="${id}" ${on?'checked':''}><span class="slider" aria-hidden="true"></span><span>${label}</span></label><p class="help">${help}</p>`;
 function feelControl(){
   return `<h3>While you check things off</h3>`+
-    toggle('haptics-choice',feature('haptics'),'Vibration','A little tap you can feel on each check, milestone and finish. On iPhone it works on iOS 18 and later, where Apple allows it.')+
+    toggle('haptics-choice',feature('haptics'),'Vibration','A little tap you can feel on each check, milestone and finish. Apple only lets web apps do this on some iOS versions (18 through 26.4), so newer iPhones may stay still.')+
     toggle('sound-choice',soundEnabled(),'Sounds','A soft tick that climbs in pitch as the list fills up, and a little tune when you finish.')+
     (awakeSupported()?toggle('awake-choice',awakeEnabled(),'Keep the screen on','Your phone won’t lock while a checklist is open. Handy when your hands are busy.'):'')+
     toggle('photos-choice',feature('photos'),'Photos on items','Shows “＋ Photo” under items, so you can snap what the right part or the finished result looks like. Photos stay on this device.')+
@@ -703,7 +703,7 @@ function optionsSheet(){
   let html=`<div class="opts" ${hueStyle(c.category)}><header class="opts-hero">${ring(p.total?p.done/p.total:0,`${p.done}/${p.total}`,'big opts-ring')}<h2 class="sheet-title">${escape(c.title)}</h2><p class="help">${escape(where+started)}</p></header>`;
   const dock=[];
   if(c.source==='device')dock.push(['edit','Edit','edit'],['history','History','history']);
-  else dock.push(['copy','Make a copy','copy'],null);
+  else dock.push(['copy','Edit','edit'],null);
   dock.push(['share','Share','share'],['reset-one','Restart','restart']);
   html+=`<div class="opts-dock">${dock.map((d,i)=>d?button(d[0],`<span class="dock-icon">${optIcon(d[2])}</span><span>${d[1]}</span>`,`dock-item tone-${i}`,`style="--i:${i}"`):`<label class="dock-item switch tone-${i}" style="--i:${i}" title="Save this checklist on this device so it works without internet"><input type="checkbox" data-offline="${escape(c.id)}" ${c.offline?'checked':''} aria-label="Save “${escape(c.title)}” offline"><span class="dock-icon">${optIcon('offline')}</span><span class="switch-label">${c.offline?'Saved offline':'Online only'}</span></label>`).join('')}</div>`;
   // Schedule card: how often, when it's due, and a strip of recent completions.
@@ -945,7 +945,7 @@ function handle(action,b){
     case 'finish':if(change(s=>closeRun(s,s.active),false)){go('home');toast('Nice work. Progress cleared.',{type:'success',icon:'🎉'});}return;
     case 'delete':return confirmSheet(`Delete “${escape(active().title)}”?`,'This removes the checklist and its revision history from this device. You can undo right after.','do-delete',{label:'Delete checklist'});
     case 'do-delete':{const name=active().title;if(undoable(`Deleted “${name}”.`,s=>deleteChecklist(s,s.active),{redraw:false}))go('home');return;}
-    case 'copy':{const c=active();let newId;if(change(s=>{newId=copyChecklist(s,c.id,markdownOf(c,session)??run().markdown);},false)){copyPhotos(c.id,newId).catch(()=>{});startEditing({id:newId});}return;}
+    case 'copy':{const c=active();let newId;if(change(s=>{newId=copyChecklist(s,c.id,markdownOf(c,session)??run().markdown);},false)){copyPhotos(c.id,newId).catch(()=>{});startEditing({id:newId});if(c.source==='library')toast(`“${c.title}” comes from your GitHub library, so you’re editing your own copy. The original stays as it is.`,{icon:'✎',duration:7000});}return;}
     case 'edit':return startEditing({id:state.active});
     case 'history':return go('history');
     case 'restore':if(change(s=>restore(s,s.active,id)))toast('Revision restored as the newest version.',{type:'success'});return;

@@ -1,6 +1,6 @@
 // Network-first app shell: online you always get the latest app; offline the cached copy opens.
 // Checklist data lives in localStorage, not here; GitHub requests are never cached.
-const CACHE='cheklst-v9';
+const CACHE='cheklst-v10';
 const FILES=['./','./index.html','./style.css','./theme.js','./startup.js','./app.js','./core.js','./calc.js','./library.js','./editor.js','./links.js','./widgets.js','./ambient.js','./motion.js','./toast.js','./sheet.js','./sortable.js','./fun.js','./tips.js','./awake.js','./photos.js','./features.js','./voice.js','./command.js','./schedule.js','./jsrunner.js','./jscalc.js','./library.json','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{

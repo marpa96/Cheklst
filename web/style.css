@@ -657,3 +657,28 @@ textarea.mono{tab-size:2}
 .voice-buttons button{padding:16px;border-radius:20px;font-size:17px;font-weight:700;background:oklch(100% 0 0 / .12);color:inherit}
 .voice-buttons .primary{background:oklch(70% .16 var(--cat));color:oklch(18% .05 var(--cat))}
 @media (prefers-reduced-motion:reduce){.voice,.voice-text{transition:none;animation:none}.voice-orb::before,.voice-orb::after,.voice-orb svg{animation:none!important}}
+
+/* ---------- smoothness ----------
+   Spinning borders: rotate a gradient layer (done by the graphics chip) instead of
+   repainting a conic-gradient every frame through an animated custom property. */
+.task.current,.resume-card,.completion{position:relative;isolation:isolate;overflow:hidden;border:0;background:none}
+.task.current{padding:5px;animation:none}
+.resume-card{padding:18px;animation:none}
+.completion{padding:28px 20px;animation:rise .6s var(--ease) both}
+.task.current::before,.resume-card::before,.completion::before{content:"";position:absolute;left:50%;top:50%;width:max(200%,640px);aspect-ratio:1;z-index:-2;pointer-events:none;background:conic-gradient(var(--accent),var(--accent-2),oklch(75% .15 calc(var(--ah) + 120)),var(--accent));animation:ring-spin 5s linear infinite}
+.resume-card::before{background:conic-gradient(oklch(70% .17 var(--cat)),oklch(72% .17 calc(var(--cat) + 60)),oklch(70% .17 calc(var(--cat) + 180)),oklch(70% .17 var(--cat)));animation-duration:6s}
+.completion::before{animation-duration:4s}
+.task.current::after,.resume-card::after,.completion::after{content:"";position:absolute;inset:2px;border-radius:inherit;z-index:-1;pointer-events:none;background:var(--surface-solid)}
+.task.current::after{background:linear-gradient(var(--current-bg),var(--current-bg)) var(--surface-solid)}
+.task.current[data-swipe=done]::after{background:color-mix(in oklch,var(--ok) calc(var(--reveal)*28%),var(--surface-solid))}
+.task.current[data-swipe=skip]::after{background:color-mix(in oklch,var(--warn) calc(var(--reveal)*28%),var(--surface-solid))}
+@keyframes ring-spin{from{transform:translate(-50%,-50%) rotate(0)}to{transform:translate(-50%,-50%) rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.task.current::before,.resume-card::before,.completion::before{animation:none;transform:translate(-50%,-50%)}}
+
+/* Phones: the aurora drifting behind the frosted panels made every panel re-blur on
+   every frame, even when nothing else moved. On touch screens the aurora holds still
+   (its colors still follow the time of day), so the glass only works while you scroll. */
+@media (hover:none) and (pointer:coarse){
+  body::before,body::after{animation:none}
+}
+
