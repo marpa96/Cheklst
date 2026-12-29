@@ -21,11 +21,20 @@ export function openSheet(html,{label='Options',onClose,focus=true}={}){
   requestAnimationFrame(()=>{layer.classList.add('open');document.documentElement.classList.add('sheet-open');});
   if(focus)setTimeout(()=>(body.querySelector('[autofocus]')||body.querySelector(FOCUSABLE))?.focus({preventScroll:true}),reduced()?0:240);
 
+  // The on-screen keyboard covers the page without resizing it; only visualViewport knows.
+  const view=window.visualViewport;
+  const fit=()=>{
+    sheet.classList.toggle('keyboard',view.scale<1.05&&view.height<layer.offsetHeight-140);
+    sheet.style.setProperty('--view-height',`${view.height}px`);sheet.style.setProperty('--view-top',`${view.offsetTop}px`);
+  };
+  view?.addEventListener('resize',fit);view?.addEventListener('scroll',fit);
+
   let closed=false;
   function close({instant=false}={}){
     if(closed)return;closed=true;
     if(currentSheet?.el===layer)currentSheet=null;
     document.removeEventListener('keydown',keys,true);
+    view?.removeEventListener('resize',fit);view?.removeEventListener('scroll',fit);
     layer.classList.remove('open');layer.classList.add('closing');sheet.style.transform='';
     document.documentElement.classList.remove('sheet-open');
     app?.removeAttribute('inert');

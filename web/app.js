@@ -20,7 +20,7 @@ import {runJS,runJSBlocks} from './jscalc.js';
 import {JS_TEMPLATE} from './jsrunner.js';
 import {dueInfo,dueList,lastDone,nextDue,relativeDay,describeSchedule,addInterval,dayKey,setSchedule,recordCompletion,UNITS} from './schedule.js';
 
-export const BUILD='10';
+export const BUILD='11';
 const KEY='cheklst.state.v1',MODE_KEY='cheklst.runMode.v1';
 const $=s=>document.querySelector(s), main=$('#main');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -619,7 +619,7 @@ function feelControl(){
   return `<h3>While you check things off</h3>`+
     toggle('haptics-choice',feature('haptics'),'Vibration','A little tap you can feel on each check, milestone and finish. Apple only lets web apps do this on some iOS versions (18 through 26.4), so newer iPhones may stay still.')+
     toggle('sound-choice',soundEnabled(),'Sounds','A soft tick that climbs in pitch as the list fills up, and a little tune when you finish.')+
-    (awakeSupported()?toggle('awake-choice',awakeEnabled(),'Keep the screen on','Your phone won’t lock while a checklist is open. Handy when your hands are busy.'):'')+
+    (awakeSupported()?toggle('awake-choice',awakeEnabled(),'Keep the screen on','The screen won’t lock while a checklist is open. Handy when your hands are busy.'):'')+
     toggle('photos-choice',feature('photos'),'Photos on items','Shows “＋ Photo” under items, so you can snap what the right part or the finished result looks like. Photos stay on this device.')+
     toggle('voice-choice',feature('voice'),'Hands-free mode','Shows the microphone button on checklists. It reads each item aloud and listens for “done”, “skip”, “repeat” and “stop”.')+
     toggle('tips-choice',tipsEnabled(),'Tips on Home','A friendly tip now and then about things Cheklst can do. Tips for features you already use don’t show.');
@@ -1067,7 +1067,7 @@ document.addEventListener('keydown',e=>{
 $('#backup-import').addEventListener('change',async e=>{
   const file=e.target.files[0];if(!file)return;
   try{
-    if(file.size>20_000_000)throw new Error('Backup is too large.');
+    if(file.size>400_000_000)throw new Error('Backup is too large.');
     const raw=JSON.parse(await file.text());backupPhotos=Array.isArray(raw?.photos)?raw.photos:null;if(raw&&typeof raw==='object')delete raw.photos;
     backupCandidate=validateState(raw);
     confirmSheet('Replace everything on this device?',`The backup has ${backupCandidate.checklists.length} checklists${backupPhotos?.length?`, ${backupPhotos.length} photos`:''} and ${backupCandidate.categories.length} categories. Download a backup of your current data first.`,'restore-backup',{label:'Replace with backup'});

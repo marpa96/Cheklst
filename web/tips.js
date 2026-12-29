@@ -7,10 +7,10 @@ export const TIPS=[
   {id:'notes',icon:'📝',title:'Leave yourself notes',text:'Tap “Add a note” under any item. Things like “filter is model X-200” stick around for next time.'},
   {id:'repeat',icon:'🔁',title:'Make chores come back',text:'Tap ••• on a checklist, then the schedule card. Set it weekly, monthly, whatever. Home tells you when it’s due.'},
   {id:'voice',icon:'🎙️',title:'Go hands-free',text:'Tap the microphone at the top of a checklist. Cheklst reads each item out loud, and you just say “done” or “skip”. Perfect when your hands are full.'},
-  {id:'photos',icon:'📷',title:'Snap it, don’t forget it',text:'Tap “＋ Photo” under any item to keep a picture with it, like the right filter or how the cables go. Photos stay on this phone.'},
+  {id:'photos',icon:'📷',title:'Snap it, don’t forget it',text:'Tap “＋ Photo” under any item to keep a picture with it, like the right filter or how the cables go. Photos stay on this device.'},
   {id:'share',icon:'📤',title:'Share a list',text:'Tap ••• on a checklist, then Share. Send it as a message with checkmarks, as a file, or just copy it. Great for packing with a friend.'},
   {id:'homescreen',icon:'📲',title:'Put Cheklst on your Home Screen',text:'In Safari, tap Share, then Add to Home Screen. It opens full screen like an app, and the icon shows a red number when something’s due.',hide:()=>globalThis.navigator?.standalone||globalThis.matchMedia?.('(display-mode: standalone)').matches},
-  {id:'awake',icon:'☀️',title:'Your screen stays on',text:'While a checklist is open, your phone won’t dim or lock, so you can follow along with messy hands. You can change that in Settings.',action:'settings',cta:'Open Settings'},
+  {id:'awake',icon:'☀️',title:'Your screen stays on',text:'While a checklist is open, the screen won’t dim or lock, so you can follow along with messy hands. You can change that in Settings.',action:'settings',cta:'Open Settings'},
   {id:'search',icon:'⚡',title:'Jump anywhere',text:'Tap the search bar to find any checklist, item or action in a couple of letters.',action:'command',cta:'Try it'},
   {id:'subs',icon:'🗂️',title:'Organize with subcategories',text:'Split a category into smaller groups, like Kitchen and Bathroom inside Home.',action:'categories',cta:'Set them up'},
   {id:'sound',icon:'🔔',title:'Hear your progress',text:'Turn on sounds and each check plays a soft note that climbs as the list fills up. Finishing gets a little tune.',action:'settings',cta:'Open Settings'},
@@ -19,7 +19,7 @@ export const TIPS=[
   {id:'calc',icon:'🧮',title:'Checklists can do math',text:'Add a Calculation in the editor for things like how much water to pack. The answer updates as you type.'},
   {id:'undo',icon:'↩️',title:'Oops-proof',text:'Closed or deleted something by mistake? Look for Undo at the bottom of the screen for a few seconds.'},
   {id:'colors',icon:'🌇',title:'Notice the colors?',text:'The app’s colors shift with the time of day: warm mornings, golden evenings, deep blue nights.'},
-  {id:'backup',icon:'💾',title:'Keep a backup',text:'Your checklists live on this phone. Download a backup now and then, just in case.',action:'settings',cta:'Open Settings'},
+  {id:'backup',icon:'💾',title:'Keep a backup',text:'Your checklists live on this device. Download a backup now and then, just in case.',action:'settings',cta:'Open Settings'},
 ];
 
 const KEY='cheklst.tips.v1',DAY=20*3600e3; // "a day" is 20 hours, so a morning habit sees a fresh tip
