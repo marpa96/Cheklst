@@ -16,11 +16,13 @@ import {currentTip,dismissTip,nextTip,learned,tipsEnabled,setTipsEnabled} from '
 import {finishTitle,subline,took,milestone,pop,spark,chime,fanfare,soundEnabled,setSoundEnabled} from './fun.js';
 import {openSheet,closeSheet} from './sheet.js';
 import {openCommand} from './command.js';
+import {createSync,newCode,readCode,showCode,SYNC_URL} from './sync.js';
+import {undoOnto} from './syncdoc.js';
 import {runJS,runJSBlocks} from './jscalc.js';
 import {JS_TEMPLATE} from './jsrunner.js';
 import {dueInfo,dueList,lastDone,nextDue,relativeDay,describeSchedule,addInterval,dayKey,setSchedule,recordCompletion,UNITS} from './schedule.js';
 
-export const BUILD='11';
+export const BUILD='12';
 const KEY='cheklst.state.v1',MODE_KEY='cheklst.runMode.v1';
 const $=s=>document.querySelector(s), main=$('#main');
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -38,7 +40,8 @@ let runMode='list';try{runMode=localStorage.getItem(MODE_KEY)==='focus'?'focus':
 
 // ---------- state ----------
 function notice(message){if(message)toast(message,{type:'error'});}
-function save(next){localStorage.setItem(KEY,JSON.stringify(persistable(next)));}
+let lastSaved=null,merges=0; // the exact text this window last saved, and how often other devices' changes came in
+function save(next){const text=JSON.stringify(persistable(next));localStorage.setItem(KEY,text);lastSaved=text;syncSoon();}
 function change(action,redraw=true){
   if(locked){notice('Saved data needs recovery first. Download it from the recovery screen.');return false;}
   try{const next=structuredClone(state);action(next);validateState(next);save(next);state=next;if(redraw)render();return true;}
@@ -48,7 +51,8 @@ function change(action,redraw=true){
 function undoable(message,action,{redraw=true}={}){
   const before=structuredClone(state),beforePage=page,beforeCategory=categoryId;
   if(!change(action,redraw))return false;
-  toast(message,{type:'success',action:{label:'Undo',run:()=>{try{validateState(before);save(before);state=before;categoryId=beforeCategory;go(beforePage);}catch(e){notice(e.message);}}}});
+  const afterwards=state,mergesThen=merges;
+  toast(message,{type:'success',action:{label:'Undo',run:()=>{try{const back=merges===mergesThen?before:undoOnto(state,before,afterwards);validateState(back);save(back);state=back;categoryId=beforeCategory;go(beforePage);}catch(e){notice(e.message);}}}});
   return true;
 }
 const active=()=>state.checklists.find(c=>c.id===state.active);
@@ -86,7 +90,7 @@ function contextHue(){
 function render(){
   if(!state)return;
   const views={home,category:categoryPage,all:allPage,run:runner,edit:editor,categories:categoriesPage,settings,history};
-  if(page==='run'&&!active())page='home';
+  if(page==='run'&&!active()||page==='category'&&!category())page='home';
   main.innerHTML=views[page]();
   main.dataset.page=page;
   const hue=contextHue(),root=document.documentElement;
@@ -620,17 +624,76 @@ function feelControl(){
     toggle('haptics-choice',feature('haptics'),'Vibration','A little tap you can feel on each check, milestone and finish. Apple only lets web apps do this on some iOS versions (18 through 26.4), so newer iPhones may stay still.')+
     toggle('sound-choice',soundEnabled(),'Sounds','A soft tick that climbs in pitch as the list fills up, and a little tune when you finish.')+
     (awakeSupported()?toggle('awake-choice',awakeEnabled(),'Keep the screen on','The screen won’t lock while a checklist is open. Handy when your hands are busy.'):'')+
-    toggle('photos-choice',feature('photos'),'Photos on items','Shows “＋ Photo” under items, so you can snap what the right part or the finished result looks like. Photos stay on this device.')+
+    toggle('photos-choice',feature('photos'),'Photos on items','Shows “＋ Photo” under items, so you can snap what the right part or the finished result looks like. Photos stay on this device, even with sync on.')+
     toggle('voice-choice',feature('voice'),'Hands-free mode','Shows the microphone button on checklists. It reads each item aloud and listens for “done”, “skip”, “repeat” and “stop”.')+
     toggle('tips-choice',tipsEnabled(),'Tips on Home','A friendly tip now and then about things Cheklst can do. Tips for features you already use don’t show.');
 }
 function settings(){
   return `<h1>Settings</h1><div class="card">${themeControl()}</div><div class="card feel">${feelControl()}</div>
+  <div class="card stack" id="sync-card">${syncCard()}</div>
   <div class="card stack"><h3>GitHub library</h3><label for="library-repo">Repository (owner/name)</label><input id="library-repo" value="${escape(state.library.repo)}" placeholder="${DEFAULT_REPO}" autocomplete="off" autocapitalize="off" spellcheck="false">${button('save-repo','Save & sync','primary')}<p class="help">${escape(libraryLine())}</p><p class="help">Checklists are Markdown files in category folders of that repository. Pushing to <code>main</code> publishes them; the app picks up changes when it syncs. The repository must be public for the app to read it.</p></div>
   <div class="card stack"><h3>Offline</h3><p class="help">The app itself is cached after your first visit. Checklists you create here are always stored on this device. GitHub checklists are stored only when “Save offline” is on for them.</p><p class="help" id="offline-status">Checking…</p></div>
-  <div class="card stack"><h3>Backup</h3>${button('backup','Download full backup','outline')}${button('import-backup','Restore from backup…','outline')}<p class="help">A backup includes your checklists, revisions, categories, progress, photos and offline copies. There’s no automatic sync between devices.</p></div>
+  <div class="card stack"><h3>Backup</h3>${button('backup','Download full backup','outline')}${button('import-backup','Restore from backup…','outline')}<p class="help">A backup includes your checklists, revisions, categories, progress, photos and offline copies.</p></div>
   <p class="help">Cheklst · build ${BUILD} · press ${shortcut} anywhere to search</p>`;
 }
+// ---------- sync between your devices ----------
+const localTest=['localhost','127.0.0.1'].includes(location.hostname)&&localStorage.getItem('cheklst.syncURL');
+const devices=createSync({
+  url:localTest||SYNC_URL,
+  // Another window may have saved since: never compare against an old copy.
+  getState(){
+    if(!state||locked)return null;
+    const text=localStorage.getItem(KEY);if(text===null)return null;
+    if(text!==lastSaved)try{state=validateState(JSON.parse(text));lastSaved=text;}catch{return null;}
+    return state;
+  },
+  textOf:id=>{const c=state.checklists.find(c=>c.id===id);return c?markdownOf(c,session):null;},
+  canAdopt:()=>!pointerDown&&page!=='edit'&&!document.querySelector('.sheet-layer:not(.closing),.voice,.command')&&!(main.contains(document.activeElement)&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)&&document.activeElement.type!=='checkbox'),
+  adopt(next,{from,conflicts=[],waiting}){
+    validateState(next);const text=JSON.stringify(persistable(next));localStorage.setItem(KEY,text);lastSaved=text;
+    const open=active(),repo=state.library.repo;state=next;merges++;lastBusy=Date.now();
+    if(page==='run'&&open&&!active())toast(`“${open.title}” was closed on your ${from??'other device'}.`,{icon:'↔'});
+    const top=main.scrollTop,was=page;if(page==='run'&&!active())page='home';render();main.scrollTop=page===was?top:0;
+    for(const title of conflicts)toast(`“${title}” was edited on two devices. The newest version is showing; the other is in Revision history.`,{icon:'↔',duration:9000});
+    if((waiting||repo!==next.library.repo)&&navigator.onLine&&Date.now()-lastLibraryFetch>60000){lastLibraryFetch=Date.now();sync({quiet:true});}
+  },
+  onStatus(){
+    const s=devices.status(),names=(s.peers||[]).map(p=>p.name);
+    if(s.on&&knownPeers===0&&names.length)toast(`Synced with your ${names.join(' and ')}.`,{type:'success',icon:'↔'});
+    knownPeers=s.on?names.length:null;
+    const card=$('#sync-card');if(card)card.innerHTML=syncCard();
+  },
+});
+let pointerDown=false,lastBusy=Date.now(),lastLibraryFetch=0,knownPeers=null,noteTimer,pollTimer;
+const syncing=()=>{const s=devices.status();return s.on&&!s.paused;};
+// Stamp changes right away (so "newest wins" is honest), then send them.
+function syncSoon(){lastBusy=Date.now();clearTimeout(noteTimer);noteTimer=setTimeout(()=>{noteTimer=null;devices.note();if(syncing()&&navigator.onLine)devices.sync();},300);}
+function noteNow(){if(noteTimer){clearTimeout(noteTimer);noteTimer=null;devices.note();if(syncing()&&navigator.onLine)devices.sync();}}
+// While the app is on screen, look for changes every few seconds; less often when nothing happens.
+function poll(){
+  clearTimeout(pollTimer);
+  if(document.hidden||!syncing())return;
+  const again=()=>{const idle=Date.now()-lastBusy;pollTimer=setTimeout(poll,devices.status().problem?30000:idle<180000?5000:20000);};
+  if(navigator.onLine)devices.sync().then(again,again);else again();
+}
+for(const [type,down] of [['pointerdown',true],['pointerup',false],['pointercancel',false]])addEventListener(type,e=>{pointerDown=down&&e.isPrimary;if(down)lastBusy=Date.now();},true);
+function syncCard(){
+  const s=devices.status();
+  if(!s.on)return `<h3>Sync your devices</h3><p class="help">Keep your checklists, progress, notes and schedules the same on your phone, tablet and computer. Set it up on one device, then type its code on the others.</p>${button('sync-start','Set up sync','primary')}${button('sync-join','I have a code','outline')}<p class="help">Everything is encrypted on your device first, so the sync service can’t read it.</p>`;
+  const ago=t=>{const m=Math.floor((Date.now()-t)/60000);return m<1?'just now':m<60?`${m} min ago`:relativeDay(new Date(t))==='today'?new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):relativeDay(new Date(t));};
+  const line=s.paused?'Paused. Changes stay on this device until you turn it back on.':!navigator.onLine?'Offline. Changes are saved here and sync when you’re back online.':s.problem?`${s.problem} Your changes are safe here; it keeps trying.`:s.lastContact?s.pending?'Syncing…':`Up to date · checked ${ago(s.lastContact)}`:'Connecting…';
+  return `<h3>Sync your devices</h3>${toggle('sync-choice',!s.paused,'Sync is on',escape(line)).replace('Sync is on',s.paused?'Sync is off':'Sync is on')}
+    <div class="sync-devices"><div class="sync-device"><strong>${escape(s.name)}</strong><small>This device</small></div>${s.peers.map(p=>`<div class="sync-device"><strong>${escape(p.name)}</strong><small>Last seen ${ago(p.seenAt)}</small></div>`).join('')}</div>
+    ${button('sync-code','Add another device','outline')}${button('sync-leave','Disconnect this device','quiet danger-text')}<p class="help">Photos and app settings stay on each device. Syncing happens while Cheklst is open.</p>`;
+}
+function syncCodeSheet(){
+  const s=devices.status();if(!s.on)return;
+  openSheet(`<h2 class="sheet-title">Your sync code</h2><p class="sync-code" data-no-drag>${escape(showCode(s.code))}</p><ol class="help sync-steps"><li>Open Cheklst from the Home Screen icon on your other device.</li><li>Go to Settings, then tap “I have a code”.</li><li>Type or paste this code.</li></ol><p class="help">Copy it here and you can often paste it straight onto a nearby Apple device. Keep it private: anyone with the code can see your checklists.</p><div class="sheet-actions">${button('sync-copy','Copy code','primary full','data-keep')}${button('close-sheet','Done','outline full')}</div>`,{label:'Your sync code'});
+}
+function syncJoinSheet(){
+  openSheet(`<h2 class="sheet-title">Enter your sync code</h2><p class="help">On your other device: Settings, then “Add another device”.</p><input id="sync-code-input" class="sync-code" autofocus maxlength="24" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Sync code"><p class="help">Checklists already on this device are kept and added to the others.</p><div class="sheet-actions">${button('sync-link','Connect','primary full','data-keep')}${button('close-sheet','Cancel','outline full')}</div>`,{label:'Enter your sync code'});
+}
+
 function history(){
   const c=active();if(!c||c.source!=='device')return '<p>Open a checklist created in the app first.</p>';
   return `${button('resume','← Back to checklist','quiet back')}<h1>Revision history</h1><p class="subtitle">${escape(c.title)}</p><p class="help">Restoring adds a new revision; nothing is lost. Restart the checklist to use it.</p>${c.revisions.map((r,i)=>({r,i})).reverse().map(({r,i})=>`<details><summary>Revision ${i+1} · ${escape(new Date(r.date).toLocaleString())}</summary><pre>${escape(r.markdown)}</pre>${r.id!==latest(c).id?button('restore','Restore this version','primary',`data-id="${escape(r.id)}"`):'<span class="chip">Current version</span>'}</details>`).join('')}`;
@@ -943,7 +1006,7 @@ function handle(action,b){
     case 'reset-one':return restartActive();
     case 'close-run':{const title=active().title;if(undoable(`Closed “${title}”.`,s=>closeRun(s,s.active),{redraw:false}))go('home');return;}
     case 'finish':if(change(s=>closeRun(s,s.active),false)){go('home');toast('Nice work. Progress cleared.',{type:'success',icon:'🎉'});}return;
-    case 'delete':return confirmSheet(`Delete “${escape(active().title)}”?`,'This removes the checklist and its revision history from this device. You can undo right after.','do-delete',{label:'Delete checklist'});
+    case 'delete':return confirmSheet(`Delete “${escape(active().title)}”?`,`This removes the checklist and its revision history from ${syncing()?'all your synced devices':'this device'}. You can undo right after.`,'do-delete',{label:'Delete checklist'});
     case 'do-delete':{const name=active().title;if(undoable(`Deleted “${name}”.`,s=>deleteChecklist(s,s.active),{redraw:false}))go('home');return;}
     case 'copy':{const c=active();let newId;if(change(s=>{newId=copyChecklist(s,c.id,markdownOf(c,session)??run().markdown);},false)){copyPhotos(c.id,newId).catch(()=>{});startEditing({id:newId});if(c.source==='library')toast(`“${c.title}” comes from your GitHub library, so you’re editing your own copy. The original stays as it is.`,{icon:'✎',duration:7000});}return;}
     case 'edit':return startEditing({id:state.active});
@@ -993,6 +1056,16 @@ function handle(action,b){
     case 'delete-category':{const name=state.categories.find(c=>c.id===id)?.name;let moved=0;if(undoable(`Deleted “${name}”.`,s=>{moved=deleteCategory(s,id);},{redraw:false})){editingCategory=null;render();if(moved)toast(`${moved} checklist${moved===1?'':'s'} moved to ${UNCATEGORIZED}.`);}return;}
     // settings
     case 'save-repo':{let repo;try{repo=repoName($('#library-repo').value);}catch(err){notice(err.message);return;}if(change(s=>{s.library.repo=repo;s.library.syncedAt=null;}))sync();return;}
+    case 'sync-start':learned('sync');knownPeers=0;devices.link(newCode(),{creator:true});poll();return syncCodeSheet();
+    case 'sync-join':return syncJoinSheet();
+    case 'sync-code':return syncCodeSheet();
+    case 'sync-copy':navigator.clipboard.writeText(showCode(devices.status().code)).then(()=>toast('Code copied.',{type:'success',icon:'📋'}),()=>notice('Copying isn’t available here. Type the code instead.'));return;
+    case 'sync-link':{
+      let code;try{code=readCode($('#sync-code-input').value);}catch(err){notice(err.message);return;}
+      document.activeElement?.blur();closeSheet();learned('sync');knownPeers=0;devices.link(code).then(()=>{const s=devices.status();if(s.on&&!s.problem&&!s.peers.length)toast('Connected, but no other device is using this code yet.',{icon:'↔'});});poll();return;
+    }
+    case 'sync-leave':return confirmSheet('Disconnect this device?','Your checklists stay here, but changes no longer travel to or from your other devices.','do-sync-leave',{label:'Disconnect'});
+    case 'do-sync-leave':devices.unlink();return;
     case 'backup':learned('backup');exportPhotos().catch(()=>[]).then(photos=>download(`Cheklst-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(photos.length?{...state,photos}:state,null,2),'application/json'));return;
     case 'import-backup':$('#backup-import').value='';$('#backup-import').click();return;
     case 'restore-backup':if(backupCandidate&&change(s=>{for(const k of Object.keys(s))delete s[k];Object.assign(s,backupCandidate);},false)){backupCandidate=null;const pics=backupPhotos;backupPhotos=null;go('home');if(pics)importPhotos(pics).then(()=>render(),e=>notice(`Photos weren’t restored: ${e.message}`));toast('Backup restored.',{type:'success'});}return;
@@ -1043,6 +1116,7 @@ document.addEventListener('change',e=>{
   if(t.id==='haptics-choice'){setFeature('haptics',t.checked);if(t.checked)haptic(10);}
   if(t.id==='photos-choice')setFeature('photos',t.checked);
   if(t.id==='voice-choice')setFeature('voice',t.checked);
+  if(t.id==='sync-choice'){devices.pause(!t.checked);poll();}
   if(t.id==='sched-every'||t.id==='sched-unit'){setScheduleFields(true);document.querySelectorAll('[data-action="sched-preset"]').forEach(x=>{const match=x.dataset.unit===$('#sched-unit').value&&x.dataset.every===$('#sched-every').value;x.classList.toggle('selected',match);x.setAttribute('aria-pressed',String(match));});}
 });
 main.addEventListener('keydown',e=>{
@@ -1058,6 +1132,7 @@ main.addEventListener('keydown',e=>{
 });
 document.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&e.target.id==='sheet-category-name'){e.preventDefault();document.querySelector('[data-action="sheet-add-category"]')?.click();return;}
+  if(e.key==='Enter'&&e.target.id==='sync-code-input'){e.preventDefault();document.querySelector('[data-action="sync-link"]')?.click();return;}
   if(e.key==='Enter'&&e.target.id==='sheet-sub-name'){e.preventDefault();document.querySelector('[data-action="sheet-add-sub"]')?.click();return;}
   if(e.key==='Enter'&&e.target.id==='sheet-sub-rename'){e.preventDefault();document.querySelector('[data-action="sub-rename"]')?.click();return;}
   const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.isContentEditable;
@@ -1070,15 +1145,15 @@ $('#backup-import').addEventListener('change',async e=>{
     if(file.size>400_000_000)throw new Error('Backup is too large.');
     const raw=JSON.parse(await file.text());backupPhotos=Array.isArray(raw?.photos)?raw.photos:null;if(raw&&typeof raw==='object')delete raw.photos;
     backupCandidate=validateState(raw);
-    confirmSheet('Replace everything on this device?',`The backup has ${backupCandidate.checklists.length} checklists${backupPhotos?.length?`, ${backupPhotos.length} photos`:''} and ${backupCandidate.categories.length} categories. Download a backup of your current data first.`,'restore-backup',{label:'Replace with backup'});
+    confirmSheet(syncing()?'Replace everything on all your devices?':'Replace everything on this device?',`${syncing()?'Sync is on, so your other devices will change to match this backup. ':''}The backup has ${backupCandidate.checklists.length} checklists${backupPhotos?.length?`, ${backupPhotos.length} photos`:''} and ${backupCandidate.categories.length} categories. Download a backup of your current data first.`,'restore-backup',{label:'Replace with backup'});
   }catch(err){notice(`Backup was not loaded: ${err.message}`);}
 });
 main.addEventListener('scroll',()=>{clearTimeout(scrollTimer);scrollTimer=setTimeout(savePosition,200);},{passive:true});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)savePosition();else tickTimers();});
-window.addEventListener('pagehide',savePosition);
-window.addEventListener('online',()=>{renderHeader();sync({quiet:true});});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){savePosition();noteNow();}else{tickTimers();lastBusy=Date.now();poll();}});
+window.addEventListener('pagehide',()=>{savePosition();noteNow();});
+window.addEventListener('online',()=>{renderHeader();sync({quiet:true});poll();});
 window.addEventListener('offline',renderHeader);
-window.addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){try{state=validateState(JSON.parse(e.newValue));render();}catch{notice('Another window changed saved data. Close extra windows.');}}});
+window.addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){try{state=validateState(JSON.parse(e.newValue));lastSaved=e.newValue;render();}catch{notice('Another window changed saved data. Close extra windows.');}}});
 
 async function offlineStatus(){
   const el=()=>$('#offline-status');
@@ -1095,11 +1170,11 @@ async function init(){
   startAmbient();
   try{
     const saved=localStorage.getItem(KEY);
-    state=saved?validateState(JSON.parse(saved)):null;
+    state=saved?validateState(JSON.parse(saved)):null;lastSaved=saved;
     if(!state){
       state=newState();state.library.repo=DEFAULT_REPO;
       for(const [name,icon] of [['Travel','✈️'],['Hiking','🥾'],['Car','🚗'],['Home','🏠']])ensureCategory(state,name,{icon});
-      save(state);
+      save(state);devices.startOver();
     }
     // Saved-offline library text doubles as this session's copy.
     for(const c of state.checklists)if(c.source==='library'&&c.markdown)session[c.id]=c.markdown;
@@ -1107,6 +1182,7 @@ async function init(){
     setTimeout(()=>main.classList.remove('entering'),900);
     offlineStatus();tickTimers();
     loadPhotos(new Set(state.checklists.map(c=>c.id))).then(()=>{if(page==='run'){render();restorePosition();}}).catch(()=>{});
+    knownPeers=devices.status().peers?.length??null;poll();
     if(navigator.onLine)sync({quiet:true});else await loadBundledIfEmpty(),render();
   }catch(e){
     locked=true;

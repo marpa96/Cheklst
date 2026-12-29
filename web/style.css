@@ -708,3 +708,12 @@ textarea.mono{tab-size:2}
 @media (min-width:700px){
   .sheet.keyboard{top:calc(var(--view-top,0px) + env(safe-area-inset-top) + 12px);max-height:calc(var(--view-height) - env(safe-area-inset-top) - 24px)}
 }
+
+/* ---------- sync ---------- */
+.sync-devices{display:grid;gap:2px}
+.sync-device{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+.sync-device small{color:var(--muted)}
+.sync-code{font:700 clamp(19px,5.6vw,26px)/1.3 ui-monospace,monospace;letter-spacing:.04em;text-align:center;-webkit-user-select:all;user-select:all}
+p.sync-code{margin:14px 0;padding:16px 8px;border-radius:18px;background:var(--surface-2)}
+input.sync-code{width:100%;text-transform:uppercase}
+.sync-steps{padding-left:20px;display:grid;gap:4px}

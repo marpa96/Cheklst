@@ -58,3 +58,11 @@ The app reads the library without a token, so **the checklist repository must be
 | `web/library.js` | GitHub library download, validation, merge and offline toggle |
 | `web/app.js` | UI |
 | `web/sw.js` | Network-first offline cache for the app shell |
+
+## Sync between devices
+
+Settings → Sync your devices. One device makes a code; the others enter it.
+
+- `web/syncdoc.js` flattens the app's state into small stamped entries and merges them (newest wins, per entry). Photos, drafts and app settings are not synced.
+- `web/sync.js` handles the code, encryption (AES-GCM, key derived from the code) and requests.
+- `sync-service/` is the Cloudflare Worker. It stores one encrypted snapshot per device and deletes unused data after 30 days; devices upload again when they return. Deploy with `npx wrangler deploy` in that folder.

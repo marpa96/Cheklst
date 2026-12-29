@@ -4,3 +4,4 @@ test-output/
 __pycache__/
 .env
 .claude/
+.wrangler/
